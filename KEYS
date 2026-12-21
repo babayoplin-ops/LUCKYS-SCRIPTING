@@ -5,6 +5,11 @@
       "key": "lucky",
       "expires_at": null,
       "enabled": true
+    },
+    {
+      "key": "lucky3min",
+      "expires_at": "2026-12-21T12:31:00Z",
+      "enabled": true
     }
   ]
 }
