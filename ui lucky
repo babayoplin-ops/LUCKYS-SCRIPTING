@@ -1,13 +1,13 @@
 --[[
 	LuckyStore Key System
-	Modular key-check UI, no external image/asset dependency (pure Instance-drawn icon).
+	Draggable window, minimize-to-floating-icon, close with confirmation.
+	No external image/asset dependency.
 ]]
 
 -- ======================= CONFIG =======================
 local CONFIG = {
 	STORE_NAME = "LuckyStore",
 	DISCORD_INVITE = "https://discord.gg/74cUtuG88",
-	-- Single defined remote config source.
 	REMOTE_CONFIG_URL = "https://raw.githubusercontent.com/babayoplin-ops/LUCKYS-SCRIPTING/main/KEYS",
 	HTTP_TIMEOUT = 8,
 }
@@ -15,6 +15,7 @@ local CONFIG = {
 -- ======================= SERVICES =======================
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
@@ -141,7 +142,7 @@ function RemoteConfig.validateKey(config, inputKey)
 	return false, "not_found"
 end
 
--- ======================= UI BUILD =======================
+-- ======================= ROOT GUI =======================
 local function destroyExisting()
 	local existing = PlayerGui:FindFirstChild("LuckyStore_ScreenGui")
 	if existing then
@@ -155,33 +156,110 @@ ScreenGui.Name = "LuckyStore_ScreenGui"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.IgnoreGuiInset = true
+ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = PlayerGui
 
--- Dimmed backdrop (flat color, no external asset)
-local Backdrop = Instance.new("Frame")
-Backdrop.Name = "Backdrop"
-Backdrop.Size = UDim2.fromScale(1, 1)
-Backdrop.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
-Backdrop.BackgroundTransparency = 0.25
-Backdrop.BorderSizePixel = 0
-Backdrop.Parent = ScreenGui
+-- ======================= DRAG HELPER =======================
+local function makeDraggable(dragHandle, target)
+	local dragging = false
+	local dragStart = nil
+	local startPos = nil
 
--- Main card
+	dragHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = target.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	dragHandle.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			target.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+-- ======================= LS LOGO (vector, no asset) =======================
+local function buildLSLogo(parent, sizePx)
+	local badge = Instance.new("Frame")
+	badge.Name = "LSLogo"
+	badge.Size = UDim2.new(0, sizePx, 0, sizePx)
+	badge.BackgroundColor3 = Color3.fromRGB(26, 26, 31)
+	badge.BorderSizePixel = 0
+	badge.Parent = parent
+
+	local badgeCorner = Instance.new("UICorner")
+	badgeCorner.CornerRadius = UDim.new(0, math.floor(sizePx * 0.28))
+	badgeCorner.Parent = badge
+
+	local ring = Instance.new("UIStroke")
+	ring.Color = Color3.fromRGB(190, 190, 198)
+	ring.Transparency = 0.35
+	ring.Thickness = math.max(1, sizePx * 0.03)
+	ring.Parent = badge
+
+	local text = Instance.new("TextLabel")
+	text.Name = "LSText"
+	text.Size = UDim2.fromScale(1, 1)
+	text.BackgroundTransparency = 1
+	text.Text = "LS"
+	text.Font = Enum.Font.GothamBlack
+	text.TextScaled = true
+	text.TextColor3 = Color3.fromRGB(225, 225, 230)
+	text.Parent = badge
+
+	local textPadding = Instance.new("UIPadding")
+	textPadding.PaddingTop = UDim.new(0, sizePx * 0.18)
+	textPadding.PaddingBottom = UDim.new(0, sizePx * 0.18)
+	textPadding.PaddingLeft = UDim.new(0, sizePx * 0.12)
+	textPadding.PaddingRight = UDim.new(0, sizePx * 0.12)
+	textPadding.Parent = text
+
+	-- Thin underline accent beneath the "L" to suggest a keyhole/mark without color.
+	local accent = Instance.new("Frame")
+	accent.Name = "Accent"
+	accent.AnchorPoint = Vector2.new(0.5, 1)
+	accent.Position = UDim2.new(0.5, 0, 1, -math.floor(sizePx * 0.12))
+	accent.Size = UDim2.new(0, sizePx * 0.4, 0, math.max(1, sizePx * 0.045))
+	accent.BackgroundColor3 = Color3.fromRGB(150, 150, 158)
+	accent.BorderSizePixel = 0
+	accent.Parent = badge
+
+	local accentCorner = Instance.new("UICorner")
+	accentCorner.CornerRadius = UDim.new(1, 0)
+	accentCorner.Parent = accent
+
+	return badge
+end
+
+-- ======================= MAIN WINDOW =======================
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 MainFrame.Position = UDim2.fromScale(0.5, 0.5)
-MainFrame.Size = UDim2.new(0, 400, 0, 360)
+MainFrame.Size = UDim2.new(0, 400, 0, 400)
 MainFrame.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
 MainFrame.BorderSizePixel = 0
+MainFrame.ClipsDescendants = false
 MainFrame.Parent = ScreenGui
 
 local function applyResponsiveSize()
 	local viewport = workspace.CurrentCamera.ViewportSize
 	if viewport.X < 500 then
-		MainFrame.Size = UDim2.new(0.86, 0, 0, 380)
+		MainFrame.Size = UDim2.new(0.86, 0, 0, 420)
 	else
-		MainFrame.Size = UDim2.new(0, 400, 0, 360)
+		MainFrame.Size = UDim2.new(0, 400, 0, 400)
 	end
 end
 applyResponsiveSize()
@@ -197,107 +275,144 @@ MainStroke.Transparency = 0.92
 MainStroke.Thickness = 1
 MainStroke.Parent = MainFrame
 
-local MainPadding = Instance.new("UIPadding")
-MainPadding.PaddingTop = UDim.new(0, 26)
-MainPadding.PaddingBottom = UDim.new(0, 26)
-MainPadding.PaddingLeft = UDim.new(0, 28)
-MainPadding.PaddingRight = UDim.new(0, 28)
-MainPadding.Parent = MainFrame
+-- ===== Title bar (drag handle + logo + minimize/close) =====
+local TitleBar = Instance.new("Frame")
+TitleBar.Name = "TitleBar"
+TitleBar.Size = UDim2.new(1, 0, 0, 48)
+TitleBar.BackgroundColor3 = Color3.fromRGB(21, 21, 25)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = MainFrame
 
-local Layout = Instance.new("UIListLayout")
-Layout.FillDirection = Enum.FillDirection.Vertical
-Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-Layout.SortOrder = Enum.SortOrder.LayoutOrder
-Layout.Padding = UDim.new(0, 16)
-Layout.Parent = MainFrame
+local TitleBarCorner = Instance.new("UICorner")
+TitleBarCorner.CornerRadius = UDim.new(0, 12)
+TitleBarCorner.Parent = TitleBar
 
--- ======================= VECTOR LOCK ICON (no image asset) =======================
--- Drawn entirely from Frames: a rounded shackle (ring made from an arc of small
--- rotated bars) over a body rectangle. Colorless (grayscale) by design.
-local IconHolder = Instance.new("Frame")
-IconHolder.Name = "IconHolder"
-IconHolder.LayoutOrder = 1
-IconHolder.Size = UDim2.new(0, 56, 0, 56)
-IconHolder.BackgroundTransparency = 1
-IconHolder.Parent = MainFrame
+-- Mask the bottom corners of the title bar so it reads as a flat strip, not a pill.
+local TitleBarMask = Instance.new("Frame")
+TitleBarMask.Name = "CornerMask"
+TitleBarMask.Size = UDim2.new(1, 0, 0, 12)
+TitleBarMask.Position = UDim2.new(0, 0, 1, -12)
+TitleBarMask.BackgroundColor3 = Color3.fromRGB(21, 21, 25)
+TitleBarMask.BorderSizePixel = 0
+TitleBarMask.ZIndex = 1
+TitleBarMask.Parent = TitleBar
 
-local IconColor = Color3.fromRGB(200, 200, 206)
+local TitleLogoHolder = Instance.new("Frame")
+TitleLogoHolder.Name = "TitleLogoHolder"
+TitleLogoHolder.AnchorPoint = Vector2.new(0, 0.5)
+TitleLogoHolder.Position = UDim2.new(0, 10, 0.5, 0)
+TitleLogoHolder.Size = UDim2.new(0, 30, 0, 30)
+TitleLogoHolder.BackgroundTransparency = 1
+TitleLogoHolder.ZIndex = 2
+TitleLogoHolder.Parent = TitleBar
+buildLSLogo(TitleLogoHolder, 30)
 
--- Shackle: built from 10 short bars arranged in a semicircle arc.
-local shackleRadius = 14
-local shackleThickness = 4
-local shackleBarLength = 7
-local shackleSegments = 10
-for i = 0, shackleSegments do
-	local angleDeg = -180 + (i / shackleSegments) * 180 -- sweeps top half, -180..0
-	local angleRad = math.rad(angleDeg)
-	local bar = Instance.new("Frame")
-	bar.Name = "ShackleSeg"
-	bar.AnchorPoint = Vector2.new(0.5, 0.5)
-	bar.Size = UDim2.new(0, shackleBarLength, 0, shackleThickness)
-	bar.Position = UDim2.new(0.5, math.cos(angleRad) * shackleRadius, 0.32, math.sin(angleRad) * shackleRadius)
-	bar.Rotation = angleDeg + 90
-	bar.BackgroundColor3 = IconColor
-	bar.BorderSizePixel = 0
-	local barCorner = Instance.new("UICorner")
-	barCorner.CornerRadius = UDim.new(1, 0)
-	barCorner.Parent = bar
-	bar.Parent = IconHolder
+local TitleText = Instance.new("TextLabel")
+TitleText.Name = "TitleText"
+TitleText.AnchorPoint = Vector2.new(0, 0.5)
+TitleText.Position = UDim2.new(0, 50, 0.5, 0)
+TitleText.Size = UDim2.new(1, -140, 1, 0)
+TitleText.BackgroundTransparency = 1
+TitleText.Text = CONFIG.STORE_NAME
+TitleText.Font = Enum.Font.GothamSemibold
+TitleText.TextSize = 15
+TitleText.TextColor3 = Color3.fromRGB(230, 230, 235)
+TitleText.TextXAlignment = Enum.TextXAlignment.Left
+TitleText.ZIndex = 2
+TitleText.Parent = TitleBar
+
+local function createTitleBarIconButton(name, posX, glyphBuilder)
+	local btn = Instance.new("TextButton")
+	btn.Name = name
+	btn.AnchorPoint = Vector2.new(1, 0.5)
+	btn.Position = UDim2.new(1, posX, 0.5, 0)
+	btn.Size = UDim2.new(0, 28, 0, 28)
+	btn.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+	btn.AutoButtonColor = false
+	btn.Text = ""
+	btn.ZIndex = 2
+	btn.Parent = TitleBar
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 7)
+	corner.Parent = btn
+
+	btn.MouseEnter:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = Color3.fromRGB(42, 42, 48) }):Play()
+	end)
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = Color3.fromRGB(30, 30, 35) }):Play()
+	end)
+
+	if glyphBuilder then
+		glyphBuilder(btn)
+	end
+
+	return btn
 end
 
--- Lock body
-local LockBody = Instance.new("Frame")
-LockBody.Name = "LockBody"
-LockBody.AnchorPoint = Vector2.new(0.5, 0.5)
-LockBody.Position = UDim2.new(0.5, 0, 0.66, 0)
-LockBody.Size = UDim2.new(0, 36, 0, 26)
-LockBody.BackgroundColor3 = IconColor
-LockBody.BorderSizePixel = 0
-LockBody.Parent = IconHolder
+-- Minimize glyph: a short horizontal bar
+local MinimizeButton = createTitleBarIconButton("MinimizeButton", -42, function(btn)
+	local bar = Instance.new("Frame")
+	bar.AnchorPoint = Vector2.new(0.5, 0.5)
+	bar.Position = UDim2.fromScale(0.5, 0.55)
+	bar.Size = UDim2.new(0, 12, 0, 2)
+	bar.BackgroundColor3 = Color3.fromRGB(210, 210, 216)
+	bar.BorderSizePixel = 0
+	bar.ZIndex = 3
+	bar.Parent = btn
+end)
 
-local LockBodyCorner = Instance.new("UICorner")
-LockBodyCorner.CornerRadius = UDim.new(0, 6)
-LockBodyCorner.Parent = LockBody
+-- Close glyph: an X made from two rotated bars
+local CloseButton = createTitleBarIconButton("CloseButton", -8, function(btn)
+	for _, rot in ipairs({45, -45}) do
+		local bar = Instance.new("Frame")
+		bar.AnchorPoint = Vector2.new(0.5, 0.5)
+		bar.Position = UDim2.fromScale(0.5, 0.5)
+		bar.Size = UDim2.new(0, 14, 0, 2)
+		bar.Rotation = rot
+		bar.BackgroundColor3 = Color3.fromRGB(210, 210, 216)
+		bar.BorderSizePixel = 0
+		bar.ZIndex = 3
+		bar.Parent = btn
+	end
+end)
 
--- Keyhole (cut-out look via darker dot + stem matching card bg)
-local KeyholeDot = Instance.new("Frame")
-KeyholeDot.Name = "KeyholeDot"
-KeyholeDot.AnchorPoint = Vector2.new(0.5, 0.5)
-KeyholeDot.Position = UDim2.new(0.5, 0, 0.4, 0)
-KeyholeDot.Size = UDim2.new(0, 6, 0, 6)
-KeyholeDot.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
-KeyholeDot.BorderSizePixel = 0
-KeyholeDot.Parent = LockBody
+makeDraggable(TitleBar, MainFrame)
 
-local KeyholeDotCorner = Instance.new("UICorner")
-KeyholeDotCorner.CornerRadius = UDim.new(1, 0)
-KeyholeDotCorner.Parent = KeyholeDot
+-- ===== Content area =====
+local Content = Instance.new("Frame")
+Content.Name = "Content"
+Content.Size = UDim2.new(1, 0, 1, -48)
+Content.Position = UDim2.new(0, 0, 0, 48)
+Content.BackgroundTransparency = 1
+Content.Parent = MainFrame
 
-local KeyholeStem = Instance.new("Frame")
-KeyholeStem.Name = "KeyholeStem"
-KeyholeStem.AnchorPoint = Vector2.new(0.5, 0)
-KeyholeStem.Position = UDim2.new(0.5, 0, 0.52, 0)
-KeyholeStem.Size = UDim2.new(0, 3, 0, 8)
-KeyholeStem.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
-KeyholeStem.BorderSizePixel = 0
-KeyholeStem.Parent = LockBody
+local ContentPadding = Instance.new("UIPadding")
+ContentPadding.PaddingTop = UDim.new(0, 22)
+ContentPadding.PaddingBottom = UDim.new(0, 22)
+ContentPadding.PaddingLeft = UDim.new(0, 26)
+ContentPadding.PaddingRight = UDim.new(0, 26)
+ContentPadding.Parent = Content
 
--- ======================= TEXT =======================
-local Title = Instance.new("TextLabel")
-Title.Name = "Title"
-Title.LayoutOrder = 2
-Title.Size = UDim2.new(1, 0, 0, 32)
-Title.BackgroundTransparency = 1
-Title.Text = CONFIG.STORE_NAME
-Title.Font = Enum.Font.GothamBold
-Title.TextSize = 24
-Title.TextColor3 = Color3.fromRGB(240, 240, 245)
-Title.TextXAlignment = Enum.TextXAlignment.Center
-Title.Parent = MainFrame
+local ContentLayout = Instance.new("UIListLayout")
+ContentLayout.FillDirection = Enum.FillDirection.Vertical
+ContentLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+ContentLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ContentLayout.Padding = UDim.new(0, 14)
+ContentLayout.Parent = Content
+
+local BigLogoHolder = Instance.new("Frame")
+BigLogoHolder.Name = "BigLogoHolder"
+BigLogoHolder.LayoutOrder = 1
+BigLogoHolder.Size = UDim2.new(0, 64, 0, 64)
+BigLogoHolder.BackgroundTransparency = 1
+BigLogoHolder.Parent = Content
+buildLSLogo(BigLogoHolder, 64)
 
 local Subtitle = Instance.new("TextLabel")
 Subtitle.Name = "Subtitle"
-Subtitle.LayoutOrder = 3
+Subtitle.LayoutOrder = 2
 Subtitle.Size = UDim2.new(1, 0, 0, 18)
 Subtitle.BackgroundTransparency = 1
 Subtitle.Text = "Key access"
@@ -305,11 +420,11 @@ Subtitle.Font = Enum.Font.Gotham
 Subtitle.TextSize = 13
 Subtitle.TextColor3 = Color3.fromRGB(145, 145, 155)
 Subtitle.TextXAlignment = Enum.TextXAlignment.Center
-Subtitle.Parent = MainFrame
+Subtitle.Parent = Content
 
 local StatusLabel = Instance.new("TextLabel")
 StatusLabel.Name = "StatusLabel"
-StatusLabel.LayoutOrder = 4
+StatusLabel.LayoutOrder = 3
 StatusLabel.Size = UDim2.new(1, 0, 0, 20)
 StatusLabel.BackgroundTransparency = 1
 StatusLabel.Text = ""
@@ -318,21 +433,20 @@ StatusLabel.TextSize = 13
 StatusLabel.TextColor3 = Color3.fromRGB(145, 145, 155)
 StatusLabel.TextXAlignment = Enum.TextXAlignment.Center
 StatusLabel.TextWrapped = true
-StatusLabel.Parent = MainFrame
+StatusLabel.Parent = Content
 
 local function setStatus(text, color)
 	StatusLabel.Text = text
 	StatusLabel.TextColor3 = color or Color3.fromRGB(145, 145, 155)
 end
 
--- Key input
 local InputHolder = Instance.new("Frame")
 InputHolder.Name = "InputHolder"
-InputHolder.LayoutOrder = 5
+InputHolder.LayoutOrder = 4
 InputHolder.Size = UDim2.new(1, 0, 0, 44)
 InputHolder.BackgroundColor3 = Color3.fromRGB(25, 25, 29)
 InputHolder.BorderSizePixel = 0
-InputHolder.Parent = MainFrame
+InputHolder.Parent = Content
 
 local InputCorner = Instance.new("UICorner")
 InputCorner.CornerRadius = UDim.new(0, 9)
@@ -359,8 +473,6 @@ KeyBox.TextXAlignment = Enum.TextXAlignment.Left
 KeyBox.ClearTextOnFocus = false
 KeyBox.Parent = InputHolder
 
--- Input focus ring feedback
-InputStroke.Transparency = 0.88
 KeyBox.Focused:Connect(function()
 	TweenService:Create(InputStroke, TweenInfo.new(0.15), { Transparency = 0.4, Thickness = 1.5 }):Play()
 end)
@@ -368,8 +480,7 @@ KeyBox.FocusLost:Connect(function()
 	TweenService:Create(InputStroke, TweenInfo.new(0.15), { Transparency = 0.88, Thickness = 1 }):Play()
 end)
 
--- Button factory
-local function createButton(name, text, order, bgColor)
+local function createActionButton(name, text, order, bgColor)
 	local Btn = Instance.new("TextButton")
 	Btn.Name = name
 	Btn.LayoutOrder = order
@@ -380,7 +491,7 @@ local function createButton(name, text, order, bgColor)
 	Btn.Font = Enum.Font.GothamSemibold
 	Btn.TextSize = 15
 	Btn.TextColor3 = Color3.fromRGB(240, 240, 245)
-	Btn.Parent = MainFrame
+	Btn.Parent = Content
 
 	local Corner = Instance.new("UICorner")
 	Corner.CornerRadius = UDim.new(0, 9)
@@ -409,10 +520,181 @@ local function createButton(name, text, order, bgColor)
 	return Btn
 end
 
-local CheckKeyButton = createButton("CheckKeyButton", "CHECK KEY", 6, Color3.fromRGB(42, 42, 48))
-local GetKeyButton = createButton("GetKeyButton", "GET KEY", 7, Color3.fromRGB(28, 28, 33))
+local CheckKeyButton = createActionButton("CheckKeyButton", "CHECK KEY", 5, Color3.fromRGB(42, 42, 48))
+local GetKeyButton = createActionButton("GetKeyButton", "GET KEY", 6, Color3.fromRGB(28, 28, 33))
 
--- ======================= STATE =======================
+-- ======================= FLOATING MINIMIZED ICON =======================
+local FloatingIcon = Instance.new("Frame")
+FloatingIcon.Name = "FloatingIcon"
+FloatingIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+FloatingIcon.Position = UDim2.new(0, 60, 0, 120)
+FloatingIcon.Size = UDim2.new(0, 52, 0, 52)
+FloatingIcon.BackgroundTransparency = 1
+FloatingIcon.Visible = false
+FloatingIcon.Parent = ScreenGui
+
+local FloatingButton = Instance.new("TextButton")
+FloatingButton.Name = "FloatingButton"
+FloatingButton.Size = UDim2.fromScale(1, 1)
+FloatingButton.BackgroundTransparency = 1
+FloatingButton.Text = ""
+FloatingButton.Parent = FloatingIcon
+buildLSLogo(FloatingButton, 52)
+
+local floatingDragged = false
+do
+	local dragging = false
+	local dragStart = nil
+	local startPos = nil
+	local moved = false
+
+	FloatingButton.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			moved = false
+			dragStart = input.Position
+			startPos = FloatingIcon.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	FloatingButton.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			if delta.Magnitude > 4 then
+				moved = true
+			end
+			FloatingIcon.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+
+	FloatingButton.MouseButton1Click:Connect(function()
+		if not moved then
+			MainFrame.Visible = true
+			FloatingIcon.Visible = false
+		end
+	end)
+end
+
+MinimizeButton.MouseButton1Click:Connect(function()
+	MainFrame.Visible = false
+	FloatingIcon.Visible = true
+end)
+
+-- ======================= CLOSE CONFIRMATION =======================
+local ConfirmOverlay = Instance.new("Frame")
+ConfirmOverlay.Name = "ConfirmOverlay"
+ConfirmOverlay.Size = UDim2.fromScale(1, 1)
+ConfirmOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+ConfirmOverlay.BackgroundTransparency = 0.5
+ConfirmOverlay.Visible = false
+ConfirmOverlay.ZIndex = 10
+ConfirmOverlay.Parent = ScreenGui
+
+local ConfirmCard = Instance.new("Frame")
+ConfirmCard.Name = "ConfirmCard"
+ConfirmCard.AnchorPoint = Vector2.new(0.5, 0.5)
+ConfirmCard.Position = UDim2.fromScale(0.5, 0.5)
+ConfirmCard.Size = UDim2.new(0, 280, 0, 150)
+ConfirmCard.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+ConfirmCard.BorderSizePixel = 0
+ConfirmCard.ZIndex = 11
+ConfirmCard.Parent = ConfirmOverlay
+
+local ConfirmCorner = Instance.new("UICorner")
+ConfirmCorner.CornerRadius = UDim.new(0, 10)
+ConfirmCorner.Parent = ConfirmCard
+
+local ConfirmStroke = Instance.new("UIStroke")
+ConfirmStroke.Color = Color3.fromRGB(255, 255, 255)
+ConfirmStroke.Transparency = 0.9
+ConfirmStroke.Thickness = 1
+ConfirmStroke.Parent = ConfirmCard
+
+local ConfirmPadding = Instance.new("UIPadding")
+ConfirmPadding.PaddingTop = UDim.new(0, 18)
+ConfirmPadding.PaddingBottom = UDim.new(0, 18)
+ConfirmPadding.PaddingLeft = UDim.new(0, 20)
+ConfirmPadding.PaddingRight = UDim.new(0, 20)
+ConfirmPadding.Parent = ConfirmCard
+
+local ConfirmLayout = Instance.new("UIListLayout")
+ConfirmLayout.FillDirection = Enum.FillDirection.Vertical
+ConfirmLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+ConfirmLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ConfirmLayout.Padding = UDim.new(0, 12)
+ConfirmLayout.Parent = ConfirmCard
+
+local ConfirmText = Instance.new("TextLabel")
+ConfirmText.Name = "ConfirmText"
+ConfirmText.LayoutOrder = 1
+ConfirmText.Size = UDim2.new(1, 0, 0, 40)
+ConfirmText.BackgroundTransparency = 1
+ConfirmText.Text = "Close LuckyStore?"
+ConfirmText.Font = Enum.Font.GothamSemibold
+ConfirmText.TextSize = 15
+ConfirmText.TextColor3 = Color3.fromRGB(230, 230, 235)
+ConfirmText.TextWrapped = true
+ConfirmText.Parent = ConfirmCard
+
+local ConfirmButtonRow = Instance.new("Frame")
+ConfirmButtonRow.Name = "ConfirmButtonRow"
+ConfirmButtonRow.LayoutOrder = 2
+ConfirmButtonRow.Size = UDim2.new(1, 0, 0, 40)
+ConfirmButtonRow.BackgroundTransparency = 1
+ConfirmButtonRow.Parent = ConfirmCard
+
+local ConfirmRowLayout = Instance.new("UIListLayout")
+ConfirmRowLayout.FillDirection = Enum.FillDirection.Horizontal
+ConfirmRowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+ConfirmRowLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ConfirmRowLayout.Padding = UDim.new(0, 10)
+ConfirmRowLayout.Parent = ConfirmButtonRow
+
+local function createConfirmButton(name, text, order, bgColor)
+	local Btn = Instance.new("TextButton")
+	Btn.Name = name
+	Btn.LayoutOrder = order
+	Btn.Size = UDim2.new(0, 110, 1, 0)
+	Btn.BackgroundColor3 = bgColor
+	Btn.AutoButtonColor = false
+	Btn.Text = text
+	Btn.Font = Enum.Font.GothamSemibold
+	Btn.TextSize = 13
+	Btn.TextColor3 = Color3.fromRGB(235, 235, 240)
+	Btn.Parent = ConfirmButtonRow
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = Btn
+
+	return Btn
+end
+
+local CancelButton = createConfirmButton("CancelButton", "CANCEL", 1, Color3.fromRGB(38, 38, 44))
+local ConfirmCloseButton = createConfirmButton("ConfirmCloseButton", "CLOSE", 2, Color3.fromRGB(150, 45, 45))
+
+CloseButton.MouseButton1Click:Connect(function()
+	ConfirmOverlay.Visible = true
+end)
+
+CancelButton.MouseButton1Click:Connect(function()
+	ConfirmOverlay.Visible = false
+end)
+
+ConfirmCloseButton.MouseButton1Click:Connect(function()
+	ScreenGui:Destroy()
+end)
+
+-- ======================= KEY LOGIC =======================
 local isValidating = false
 
 local function reasonToMessage(reason)
