@@ -1,445 +1,26 @@
 --[[
 	LuckyStore Key System
-	Modular key-check UI with remote (GitHub Raw) config validation.
+	Modular key-check UI, no external image/asset dependency (pure Instance-drawn icon).
 ]]
 
 -- ======================= CONFIG =======================
 local CONFIG = {
 	STORE_NAME = "LuckyStore",
 	DISCORD_INVITE = "https://discord.gg/74cUtuG88",
-	BACKGROUND_IMAGE_URL = "https://raw.githubusercontent.com/babayoplin-ops/LUCKYS-SCRIPTING/9e0395613b79baba509c8807bbdfce11b6ff85ac/IMG_9682.png",
-	-- Single defined remote config source. Replace with your raw GitHub URL.
-	REMOTE_CONFIG_URL = "https://raw.githubusercontent.com/babayoplin-ops/LUCKYS-SCRIPTING/2df19e18d0a4b313ab3275deaa7c47c65814ad06/KEYS",
+	-- Single defined remote config source.
+	REMOTE_CONFIG_URL = "https://raw.githubusercontent.com/babayoplin-ops/LUCKYS-SCRIPTING/main/KEYS",
 	HTTP_TIMEOUT = 8,
 }
-
--- ======================= PNG/ZLIB DECODER (pure Lua) =======================
--- Fetches a PNG from an http(s) URL and decodes it into an EditableImage.
--- Supports 8-bit non-interlaced color types 0/2/4/6. Palette/16-bit/interlaced are gated.
-local PngLoader = {}
-do
-	local function newBitReader(data)
-		return { data = data, bytePos = 1, bitPos = 0 }
-	end
-
-	local function readBit(r)
-		local byte = string.byte(r.data, r.bytePos)
-		local bit = bit32.band(bit32.rshift(byte, r.bitPos), 1)
-		r.bitPos = r.bitPos + 1
-		if r.bitPos == 8 then
-			r.bitPos = 0
-			r.bytePos = r.bytePos + 1
-		end
-		return bit
-	end
-
-	local function readBits(r, n)
-		local value = 0
-		for i = 0, n - 1 do
-			value = bit32.bor(value, bit32.lshift(readBit(r), i))
-		end
-		return value
-	end
-
-	local function alignToByte(r)
-		if r.bitPos ~= 0 then
-			r.bitPos = 0
-			r.bytePos = r.bytePos + 1
-		end
-	end
-
-	local function buildHuffman(codeLengths)
-		local maxBits = 0
-		for _, l in ipairs(codeLengths) do
-			if l > maxBits then
-				maxBits = l
-			end
-		end
-
-		local blCount = {}
-		for i = 0, maxBits do
-			blCount[i] = 0
-		end
-		for _, l in ipairs(codeLengths) do
-			if l > 0 then
-				blCount[l] = blCount[l] + 1
-			end
-		end
-
-		local code = 0
-		local nextCode = {}
-		blCount[0] = 0
-		for bits = 1, maxBits do
-			code = (code + blCount[bits - 1]) * 2
-			nextCode[bits] = code
-		end
-
-		local codes = {}
-		for sym = 0, #codeLengths - 1 do
-			local len = codeLengths[sym + 1]
-			if len > 0 then
-				local c = nextCode[len]
-				nextCode[len] = nextCode[len] + 1
-				codes[len] = codes[len] or {}
-				codes[len][c] = sym
-			end
-		end
-
-		return { maxBits = maxBits, codes = codes }
-	end
-
-	local function decodeSymbol(r, huff)
-		local code = 0
-		for len = 1, huff.maxBits do
-			code = bit32.bor(bit32.lshift(code, 1), readBit(r))
-			local t = huff.codes[len]
-			if t and t[code] ~= nil then
-				return t[code]
-			end
-		end
-		error("huffman decode failed: no matching code")
-	end
-
-	local LENGTH_BASE = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258}
-	local LENGTH_EXTRA = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0}
-	local DIST_BASE = {1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577}
-	local DIST_EXTRA = {0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13}
-	local CL_ORDER = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15}
-
-	local function fixedLitHuffman()
-		local lengths = {}
-		for i = 0, 143 do lengths[i + 1] = 8 end
-		for i = 144, 255 do lengths[i + 1] = 9 end
-		for i = 256, 279 do lengths[i + 1] = 7 end
-		for i = 280, 287 do lengths[i + 1] = 8 end
-		return buildHuffman(lengths)
-	end
-
-	local function fixedDistHuffman()
-		local lengths = {}
-		for i = 0, 29 do lengths[i + 1] = 5 end
-		return buildHuffman(lengths)
-	end
-
-	local function inflateRaw(data)
-		local r = newBitReader(data)
-		local out = {}
-		local outLen = 0
-
-		while true do
-			local final = readBit(r)
-			local btype = readBits(r, 2)
-
-			if btype == 0 then
-				alignToByte(r)
-				local len = string.byte(r.data, r.bytePos) + string.byte(r.data, r.bytePos + 1) * 256
-				r.bytePos = r.bytePos + 4
-				for i = 0, len - 1 do
-					outLen = outLen + 1
-					out[outLen] = string.sub(r.data, r.bytePos + i, r.bytePos + i)
-				end
-				r.bytePos = r.bytePos + len
-			else
-				local litHuff, distHuff
-				if btype == 1 then
-					litHuff = fixedLitHuffman()
-					distHuff = fixedDistHuffman()
-				elseif btype == 2 then
-					local hlit = readBits(r, 5) + 257
-					local hdist = readBits(r, 5) + 1
-					local hclen = readBits(r, 4) + 4
-
-					local clLengths = {}
-					for i = 1, 19 do clLengths[i] = 0 end
-					for i = 1, hclen do
-						clLengths[CL_ORDER[i] + 1] = readBits(r, 3)
-					end
-					local clHuff = buildHuffman(clLengths)
-
-					local allLengths = {}
-					local idx = 1
-					while idx <= hlit + hdist do
-						local sym = decodeSymbol(r, clHuff)
-						if sym < 16 then
-							allLengths[idx] = sym
-							idx = idx + 1
-						elseif sym == 16 then
-							local repeatCount = readBits(r, 2) + 3
-							local prev = allLengths[idx - 1] or 0
-							for _ = 1, repeatCount do
-								allLengths[idx] = prev
-								idx = idx + 1
-							end
-						elseif sym == 17 then
-							local repeatCount = readBits(r, 3) + 3
-							for _ = 1, repeatCount do
-								allLengths[idx] = 0
-								idx = idx + 1
-							end
-						elseif sym == 18 then
-							local repeatCount = readBits(r, 7) + 11
-							for _ = 1, repeatCount do
-								allLengths[idx] = 0
-								idx = idx + 1
-							end
-						end
-					end
-
-					local litLengths = {}
-					for i = 1, hlit do litLengths[i] = allLengths[i] end
-					local distLengths = {}
-					for i = 1, hdist do distLengths[i] = allLengths[hlit + i] end
-
-					litHuff = buildHuffman(litLengths)
-					distHuff = buildHuffman(distLengths)
-				else
-					error("invalid deflate block type")
-				end
-
-				while true do
-					local sym = decodeSymbol(r, litHuff)
-					if sym < 256 then
-						outLen = outLen + 1
-						out[outLen] = string.char(sym)
-					elseif sym == 256 then
-						break
-					else
-						local lenIdx = sym - 256
-						local length = LENGTH_BASE[lenIdx] + readBits(r, LENGTH_EXTRA[lenIdx])
-						local distSym = decodeSymbol(r, distHuff)
-						local dist = DIST_BASE[distSym + 1] + readBits(r, DIST_EXTRA[distSym + 1])
-
-						local startPos = outLen - dist + 1
-						for i = 0, length - 1 do
-							outLen = outLen + 1
-							out[outLen] = out[startPos + i]
-						end
-					end
-				end
-			end
-
-			if final == 1 then
-				break
-			end
-		end
-
-		return table.concat(out)
-	end
-
-	local function zlibInflate(data)
-		local raw = string.sub(data, 3, #data - 4)
-		return inflateRaw(raw)
-	end
-
-	local function readUInt32BE(data, pos)
-		local b1, b2, b3, b4 = string.byte(data, pos, pos + 3)
-		return b1 * 16777216 + b2 * 65536 + b3 * 256 + b4
-	end
-
-	local function paethPredictor(a, b, c)
-		local p = a + b - c
-		local pa, pb, pc = math.abs(p - a), math.abs(p - b), math.abs(p - c)
-		if pa <= pb and pa <= pc then
-			return a
-		elseif pb <= pc then
-			return b
-		else
-			return c
-		end
-	end
-
-	local function unfilterScanlines(data, width, height, bpp)
-		local stride = width * bpp
-		local out = buffer.create(height * stride)
-		local pos = 1
-		local prevRowStart = nil
-
-		for y = 0, height - 1 do
-			local filterType = string.byte(data, pos)
-			pos = pos + 1
-			local rowStart = y * stride
-
-			for x = 0, stride - 1 do
-				local raw = string.byte(data, pos + x)
-				local a = x >= bpp and buffer.readu8(out, rowStart + x - bpp) or 0
-				local b = prevRowStart and buffer.readu8(out, prevRowStart + x) or 0
-				local c = (prevRowStart and x >= bpp) and buffer.readu8(out, prevRowStart + x - bpp) or 0
-
-				local value
-				if filterType == 0 then
-					value = raw
-				elseif filterType == 1 then
-					value = (raw + a) % 256
-				elseif filterType == 2 then
-					value = (raw + b) % 256
-				elseif filterType == 3 then
-					value = (raw + math.floor((a + b) / 2)) % 256
-				elseif filterType == 4 then
-					value = (raw + paethPredictor(a, b, c)) % 256
-				else
-					error("unknown PNG filter type: " .. tostring(filterType))
-				end
-
-				buffer.writeu8(out, rowStart + x, value)
-			end
-
-			pos = pos + stride
-			prevRowStart = rowStart
-		end
-
-		return out
-	end
-
-	local function decodePNG(data)
-		if string.sub(data, 1, 8) ~= "\137PNG\r\n\26\n" then
-			return nil, nil, nil, "not_a_png"
-		end
-
-		local pos = 9
-		local width, height, bitDepth, colorType, interlace
-		local idatChunks = {}
-
-		while pos < #data do
-			local length = readUInt32BE(data, pos)
-			local chunkType = string.sub(data, pos + 4, pos + 7)
-			local chunkDataStart = pos + 8
-
-			if chunkType == "IHDR" then
-				width = readUInt32BE(data, chunkDataStart)
-				height = readUInt32BE(data, chunkDataStart + 4)
-				bitDepth = string.byte(data, chunkDataStart + 8)
-				colorType = string.byte(data, chunkDataStart + 9)
-				interlace = string.byte(data, chunkDataStart + 12)
-			elseif chunkType == "IDAT" then
-				table.insert(idatChunks, string.sub(data, chunkDataStart, chunkDataStart + length - 1))
-			elseif chunkType == "IEND" then
-				break
-			end
-
-			pos = chunkDataStart + length + 4
-		end
-
-		if not width then
-			return nil, nil, nil, "no_ihdr"
-		end
-		if bitDepth ~= 8 then
-			return nil, nil, nil, "unsupported_bit_depth_" .. tostring(bitDepth)
-		end
-		if interlace ~= 0 then
-			return nil, nil, nil, "interlaced_not_supported"
-		end
-		if colorType ~= 0 and colorType ~= 2 and colorType ~= 4 and colorType ~= 6 then
-			return nil, nil, nil, "unsupported_color_type_" .. tostring(colorType)
-		end
-
-		local channels = ({ [0] = 1, [2] = 3, [4] = 2, [6] = 4 })[colorType]
-		local bpp = channels
-
-		local compressed = table.concat(idatChunks)
-		local okInflate, raw = pcall(zlibInflate, compressed)
-		if not okInflate then
-			return nil, nil, nil, "inflate_failed: " .. tostring(raw)
-		end
-
-		local pixelBuf = unfilterScanlines(raw, width, height, bpp)
-
-		local rgba = buffer.create(width * height * 4)
-		for i = 0, width * height - 1 do
-			local srcOff = i * channels
-			local dstOff = i * 4
-			local rr, gg, bb, aa
-
-			if colorType == 0 then
-				rr = buffer.readu8(pixelBuf, srcOff)
-				gg, bb = rr, rr
-				aa = 255
-			elseif colorType == 4 then
-				rr = buffer.readu8(pixelBuf, srcOff)
-				gg, bb = rr, rr
-				aa = buffer.readu8(pixelBuf, srcOff + 1)
-			elseif colorType == 2 then
-				rr = buffer.readu8(pixelBuf, srcOff)
-				gg = buffer.readu8(pixelBuf, srcOff + 1)
-				bb = buffer.readu8(pixelBuf, srcOff + 2)
-				aa = 255
-			elseif colorType == 6 then
-				rr = buffer.readu8(pixelBuf, srcOff)
-				gg = buffer.readu8(pixelBuf, srcOff + 1)
-				bb = buffer.readu8(pixelBuf, srcOff + 2)
-				aa = buffer.readu8(pixelBuf, srcOff + 3)
-			end
-
-			buffer.writeu8(rgba, dstOff, rr)
-			buffer.writeu8(rgba, dstOff + 1, gg)
-			buffer.writeu8(rgba, dstOff + 2, bb)
-			buffer.writeu8(rgba, dstOff + 3, aa)
-		end
-
-		return rgba, width, height, nil
-	end
-
-	local function getHttpGetBinary()
-		if game.HttpGetAsync then
-			return function(url)
-				local ok, body = pcall(function() return game:HttpGetAsync(url) end)
-				return ok, body
-			end
-		elseif game.HttpGet then
-			return function(url)
-				local ok, body = pcall(function() return game:HttpGet(url) end)
-				return ok, body
-			end
-		else
-			return nil
-		end
-	end
-
-	-- Returns: EditableImage | nil, errorReason
-	function PngLoader.fetchToEditableImage(url, parent)
-		local httpGet = getHttpGetBinary()
-		if not httpGet then
-			return nil, "no_http_capability"
-		end
-
-		local ok, body = httpGet(url)
-		if not ok or not body or #body == 0 then
-			return nil, "http_failure"
-		end
-
-		local rgba, width, height, decodeErr = decodePNG(body)
-		if not rgba then
-			return nil, decodeErr
-		end
-
-		local editableImage = Instance.new("EditableImage")
-		editableImage.Size = Vector2.new(width, height)
-		if parent then
-			editableImage.Parent = parent
-		end
-
-		local okWrite, writeErr = pcall(function()
-			editableImage:WritePixelsBuffer(Vector2.new(0, 0), Vector2.new(width, height), rgba)
-		end)
-		if not okWrite then
-			editableImage:Destroy()
-			return nil, "write_pixels_failed: " .. tostring(writeErr)
-		end
-
-		return editableImage, nil
-	end
-end
 
 -- ======================= SERVICES =======================
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- ======================= HTTP ABSTRACTION =======================
--- Executors expose different request functions. Pick whichever exists.
 local function getHttpGet()
 	if syn and syn.request then
 		return function(url)
@@ -483,7 +64,6 @@ end
 -- ======================= REMOTE CONFIG =======================
 local RemoteConfig = {}
 
--- Returns: table config | nil, string errorReason
 function RemoteConfig.fetch()
 	if not httpGet then
 		return nil, "no_http_capability"
@@ -505,11 +85,9 @@ function RemoteConfig.fetch()
 		return nil, "invalid_structure"
 	end
 
-	-- Validate each key entry structurally; drop invalid entries rather than fail outright.
 	local cleanKeys = {}
 	for _, entry in ipairs(decoded.keys) do
 		if type(entry) == "table" and type(entry.key) == "string" and type(entry.enabled) == "boolean" then
-			-- expires_at: nil/null or string
 			if entry.expires_at == nil or type(entry.expires_at) == "string" then
 				table.insert(cleanKeys, entry)
 			end
@@ -522,7 +100,6 @@ function RemoteConfig.fetch()
 	}, nil
 end
 
--- Returns: boolean valid, string reason
 function RemoteConfig.validateKey(config, inputKey)
 	if not config or not config.keys then
 		return false, "no_config"
@@ -580,97 +157,136 @@ ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.Parent = PlayerGui
 
--- Background image, full window, aspect preserved, with overlay for readability.
-local BackgroundFrame = Instance.new("Frame")
-BackgroundFrame.Name = "Background"
-BackgroundFrame.Size = UDim2.fromScale(1, 1)
-BackgroundFrame.Position = UDim2.fromScale(0, 0)
-BackgroundFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 12)
-BackgroundFrame.BorderSizePixel = 0
-BackgroundFrame.Parent = ScreenGui
+-- Dimmed backdrop (flat color, no external asset)
+local Backdrop = Instance.new("Frame")
+Backdrop.Name = "Backdrop"
+Backdrop.Size = UDim2.fromScale(1, 1)
+Backdrop.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
+Backdrop.BackgroundTransparency = 0.25
+Backdrop.BorderSizePixel = 0
+Backdrop.Parent = ScreenGui
 
-local BackgroundImage = Instance.new("ImageLabel")
-BackgroundImage.Name = "BackgroundImage"
-BackgroundImage.Size = UDim2.fromScale(1, 1)
-BackgroundImage.Position = UDim2.fromScale(0.5, 0.5)
-BackgroundImage.AnchorPoint = Vector2.new(0.5, 0.5)
-BackgroundImage.BackgroundTransparency = 1
-BackgroundImage.ScaleType = Enum.ScaleType.Crop
-BackgroundImage.Parent = BackgroundFrame
-
--- Decode the GitHub-hosted PNG at runtime and bind it as the ImageLabel's content.
-task.spawn(function()
-	local editableImage, err = PngLoader.fetchToEditableImage(CONFIG.BACKGROUND_IMAGE_URL, BackgroundImage)
-	if editableImage then
-		BackgroundImage.ImageContent = Content.fromObject(editableImage)
-	else
-		warn("[LuckyStore] background image failed to load: " .. tostring(err))
-		BackgroundFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 12)
-	end
-end)
-
-local Overlay = Instance.new("Frame")
-Overlay.Name = "Overlay"
-Overlay.Size = UDim2.fromScale(1, 1)
-Overlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-Overlay.BackgroundTransparency = 0.45
-Overlay.BorderSizePixel = 0
-Overlay.ZIndex = 2
-Overlay.Parent = BackgroundFrame
-
--- Main card container
+-- Main card
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 MainFrame.Position = UDim2.fromScale(0.5, 0.5)
-MainFrame.Size = UDim2.new(0, 420, 0, 320)
-MainFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 21)
-MainFrame.BackgroundTransparency = 0.08
+MainFrame.Size = UDim2.new(0, 400, 0, 360)
+MainFrame.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
 MainFrame.BorderSizePixel = 0
-MainFrame.ZIndex = 3
 MainFrame.Parent = ScreenGui
 
--- Responsive sizing for mobile vs PC
 local function applyResponsiveSize()
 	local viewport = workspace.CurrentCamera.ViewportSize
 	if viewport.X < 500 then
-		MainFrame.Size = UDim2.new(0.86, 0, 0, 340)
+		MainFrame.Size = UDim2.new(0.86, 0, 0, 380)
 	else
-		MainFrame.Size = UDim2.new(0, 420, 0, 320)
+		MainFrame.Size = UDim2.new(0, 400, 0, 360)
 	end
 end
 applyResponsiveSize()
 workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(applyResponsiveSize)
 
 local MainCorner = Instance.new("UICorner")
-MainCorner.CornerRadius = UDim.new(0, 10)
+MainCorner.CornerRadius = UDim.new(0, 12)
 MainCorner.Parent = MainFrame
 
 local MainStroke = Instance.new("UIStroke")
 MainStroke.Color = Color3.fromRGB(255, 255, 255)
-MainStroke.Transparency = 0.9
+MainStroke.Transparency = 0.92
 MainStroke.Thickness = 1
 MainStroke.Parent = MainFrame
 
 local MainPadding = Instance.new("UIPadding")
-MainPadding.PaddingTop = UDim.new(0, 22)
-MainPadding.PaddingBottom = UDim.new(0, 22)
-MainPadding.PaddingLeft = UDim.new(0, 24)
-MainPadding.PaddingRight = UDim.new(0, 24)
+MainPadding.PaddingTop = UDim.new(0, 26)
+MainPadding.PaddingBottom = UDim.new(0, 26)
+MainPadding.PaddingLeft = UDim.new(0, 28)
+MainPadding.PaddingRight = UDim.new(0, 28)
 MainPadding.Parent = MainFrame
 
 local Layout = Instance.new("UIListLayout")
 Layout.FillDirection = Enum.FillDirection.Vertical
 Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 Layout.SortOrder = Enum.SortOrder.LayoutOrder
-Layout.Padding = UDim.new(0, 14)
+Layout.Padding = UDim.new(0, 16)
 Layout.Parent = MainFrame
 
--- Title
+-- ======================= VECTOR LOCK ICON (no image asset) =======================
+-- Drawn entirely from Frames: a rounded shackle (ring made from an arc of small
+-- rotated bars) over a body rectangle. Colorless (grayscale) by design.
+local IconHolder = Instance.new("Frame")
+IconHolder.Name = "IconHolder"
+IconHolder.LayoutOrder = 1
+IconHolder.Size = UDim2.new(0, 56, 0, 56)
+IconHolder.BackgroundTransparency = 1
+IconHolder.Parent = MainFrame
+
+local IconColor = Color3.fromRGB(200, 200, 206)
+
+-- Shackle: built from 10 short bars arranged in a semicircle arc.
+local shackleRadius = 14
+local shackleThickness = 4
+local shackleBarLength = 7
+local shackleSegments = 10
+for i = 0, shackleSegments do
+	local angleDeg = -180 + (i / shackleSegments) * 180 -- sweeps top half, -180..0
+	local angleRad = math.rad(angleDeg)
+	local bar = Instance.new("Frame")
+	bar.Name = "ShackleSeg"
+	bar.AnchorPoint = Vector2.new(0.5, 0.5)
+	bar.Size = UDim2.new(0, shackleBarLength, 0, shackleThickness)
+	bar.Position = UDim2.new(0.5, math.cos(angleRad) * shackleRadius, 0.32, math.sin(angleRad) * shackleRadius)
+	bar.Rotation = angleDeg + 90
+	bar.BackgroundColor3 = IconColor
+	bar.BorderSizePixel = 0
+	local barCorner = Instance.new("UICorner")
+	barCorner.CornerRadius = UDim.new(1, 0)
+	barCorner.Parent = bar
+	bar.Parent = IconHolder
+end
+
+-- Lock body
+local LockBody = Instance.new("Frame")
+LockBody.Name = "LockBody"
+LockBody.AnchorPoint = Vector2.new(0.5, 0.5)
+LockBody.Position = UDim2.new(0.5, 0, 0.66, 0)
+LockBody.Size = UDim2.new(0, 36, 0, 26)
+LockBody.BackgroundColor3 = IconColor
+LockBody.BorderSizePixel = 0
+LockBody.Parent = IconHolder
+
+local LockBodyCorner = Instance.new("UICorner")
+LockBodyCorner.CornerRadius = UDim.new(0, 6)
+LockBodyCorner.Parent = LockBody
+
+-- Keyhole (cut-out look via darker dot + stem matching card bg)
+local KeyholeDot = Instance.new("Frame")
+KeyholeDot.Name = "KeyholeDot"
+KeyholeDot.AnchorPoint = Vector2.new(0.5, 0.5)
+KeyholeDot.Position = UDim2.new(0.5, 0, 0.4, 0)
+KeyholeDot.Size = UDim2.new(0, 6, 0, 6)
+KeyholeDot.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
+KeyholeDot.BorderSizePixel = 0
+KeyholeDot.Parent = LockBody
+
+local KeyholeDotCorner = Instance.new("UICorner")
+KeyholeDotCorner.CornerRadius = UDim.new(1, 0)
+KeyholeDotCorner.Parent = KeyholeDot
+
+local KeyholeStem = Instance.new("Frame")
+KeyholeStem.Name = "KeyholeStem"
+KeyholeStem.AnchorPoint = Vector2.new(0.5, 0)
+KeyholeStem.Position = UDim2.new(0.5, 0, 0.52, 0)
+KeyholeStem.Size = UDim2.new(0, 3, 0, 8)
+KeyholeStem.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
+KeyholeStem.BorderSizePixel = 0
+KeyholeStem.Parent = LockBody
+
+-- ======================= TEXT =======================
 local Title = Instance.new("TextLabel")
 Title.Name = "Title"
-Title.LayoutOrder = 1
-Title.Size = UDim2.new(1, 0, 0, 34)
+Title.LayoutOrder = 2
+Title.Size = UDim2.new(1, 0, 0, 32)
 Title.BackgroundTransparency = 1
 Title.Text = CONFIG.STORE_NAME
 Title.Font = Enum.Font.GothamBold
@@ -681,46 +297,45 @@ Title.Parent = MainFrame
 
 local Subtitle = Instance.new("TextLabel")
 Subtitle.Name = "Subtitle"
-Subtitle.LayoutOrder = 2
+Subtitle.LayoutOrder = 3
 Subtitle.Size = UDim2.new(1, 0, 0, 18)
 Subtitle.BackgroundTransparency = 1
-Subtitle.Text = "Key Access"
+Subtitle.Text = "Key access"
 Subtitle.Font = Enum.Font.Gotham
 Subtitle.TextSize = 13
-Subtitle.TextColor3 = Color3.fromRGB(150, 150, 160)
+Subtitle.TextColor3 = Color3.fromRGB(145, 145, 155)
 Subtitle.TextXAlignment = Enum.TextXAlignment.Center
 Subtitle.Parent = MainFrame
 
--- Status label (feedback area)
 local StatusLabel = Instance.new("TextLabel")
 StatusLabel.Name = "StatusLabel"
-StatusLabel.LayoutOrder = 3
+StatusLabel.LayoutOrder = 4
 StatusLabel.Size = UDim2.new(1, 0, 0, 20)
 StatusLabel.BackgroundTransparency = 1
 StatusLabel.Text = ""
 StatusLabel.Font = Enum.Font.GothamMedium
 StatusLabel.TextSize = 13
-StatusLabel.TextColor3 = Color3.fromRGB(150, 150, 160)
+StatusLabel.TextColor3 = Color3.fromRGB(145, 145, 155)
 StatusLabel.TextXAlignment = Enum.TextXAlignment.Center
 StatusLabel.TextWrapped = true
 StatusLabel.Parent = MainFrame
 
 local function setStatus(text, color)
 	StatusLabel.Text = text
-	StatusLabel.TextColor3 = color or Color3.fromRGB(150, 150, 160)
+	StatusLabel.TextColor3 = color or Color3.fromRGB(145, 145, 155)
 end
 
--- Key input field
+-- Key input
 local InputHolder = Instance.new("Frame")
 InputHolder.Name = "InputHolder"
-InputHolder.LayoutOrder = 4
-InputHolder.Size = UDim2.new(1, 0, 0, 42)
-InputHolder.BackgroundColor3 = Color3.fromRGB(26, 26, 30)
+InputHolder.LayoutOrder = 5
+InputHolder.Size = UDim2.new(1, 0, 0, 44)
+InputHolder.BackgroundColor3 = Color3.fromRGB(25, 25, 29)
 InputHolder.BorderSizePixel = 0
 InputHolder.Parent = MainFrame
 
 local InputCorner = Instance.new("UICorner")
-InputCorner.CornerRadius = UDim.new(0, 8)
+InputCorner.CornerRadius = UDim.new(0, 9)
 InputCorner.Parent = InputHolder
 
 local InputStroke = Instance.new("UIStroke")
@@ -744,12 +359,21 @@ KeyBox.TextXAlignment = Enum.TextXAlignment.Left
 KeyBox.ClearTextOnFocus = false
 KeyBox.Parent = InputHolder
 
+-- Input focus ring feedback
+InputStroke.Transparency = 0.88
+KeyBox.Focused:Connect(function()
+	TweenService:Create(InputStroke, TweenInfo.new(0.15), { Transparency = 0.4, Thickness = 1.5 }):Play()
+end)
+KeyBox.FocusLost:Connect(function()
+	TweenService:Create(InputStroke, TweenInfo.new(0.15), { Transparency = 0.88, Thickness = 1 }):Play()
+end)
+
 -- Button factory
 local function createButton(name, text, order, bgColor)
 	local Btn = Instance.new("TextButton")
 	Btn.Name = name
 	Btn.LayoutOrder = order
-	Btn.Size = UDim2.new(1, 0, 0, 44)
+	Btn.Size = UDim2.new(1, 0, 0, 46)
 	Btn.BackgroundColor3 = bgColor
 	Btn.AutoButtonColor = false
 	Btn.Text = text
@@ -759,31 +383,36 @@ local function createButton(name, text, order, bgColor)
 	Btn.Parent = MainFrame
 
 	local Corner = Instance.new("UICorner")
-	Corner.CornerRadius = UDim.new(0, 8)
+	Corner.CornerRadius = UDim.new(0, 9)
 	Corner.Parent = Btn
 
-	-- Subtle hover/press animation
+	local baseColor = bgColor
+	local hoverColor = Color3.new(
+		math.min(baseColor.R + 0.05, 1),
+		math.min(baseColor.G + 0.05, 1),
+		math.min(baseColor.B + 0.05, 1)
+	)
+
 	Btn.MouseEnter:Connect(function()
-		TweenService:Create(Btn, TweenInfo.new(0.15), { BackgroundTransparency = 0.1 }):Play()
+		TweenService:Create(Btn, TweenInfo.new(0.15), { BackgroundColor3 = hoverColor }):Play()
 	end)
 	Btn.MouseLeave:Connect(function()
-		TweenService:Create(Btn, TweenInfo.new(0.15), { BackgroundTransparency = 0 }):Play()
+		TweenService:Create(Btn, TweenInfo.new(0.15), { BackgroundColor3 = baseColor }):Play()
 	end)
 	Btn.MouseButton1Down:Connect(function()
-		TweenService:Create(Btn, TweenInfo.new(0.08), { Size = UDim2.new(1, -6, 0, 41) }):Play()
+		TweenService:Create(Btn, TweenInfo.new(0.08), { Size = UDim2.new(1, -6, 0, 43) }):Play()
 	end)
 	Btn.MouseButton1Up:Connect(function()
-		TweenService:Create(Btn, TweenInfo.new(0.08), { Size = UDim2.new(1, 0, 0, 44) }):Play()
+		TweenService:Create(Btn, TweenInfo.new(0.08), { Size = UDim2.new(1, 0, 0, 46) }):Play()
 	end)
 
 	return Btn
 end
 
-local CheckKeyButton = createButton("CheckKeyButton", "CHECK KEY", 5, Color3.fromRGB(40, 40, 46))
-local GetKeyButton = createButton("GetKeyButton", "GET KEY", 6, Color3.fromRGB(30, 30, 35))
+local CheckKeyButton = createButton("CheckKeyButton", "CHECK KEY", 6, Color3.fromRGB(42, 42, 48))
+local GetKeyButton = createButton("GetKeyButton", "GET KEY", 7, Color3.fromRGB(28, 28, 33))
 
 -- ======================= STATE =======================
-local cachedConfig = nil
 local isValidating = false
 
 local function reasonToMessage(reason)
@@ -809,7 +438,7 @@ local function handleCheckKey()
 	end
 	isValidating = true
 	CheckKeyButton.Text = "CHECKING..."
-	setStatus("Validating against remote server...", Color3.fromRGB(150, 150, 160))
+	setStatus("Validating against remote server...", Color3.fromRGB(145, 145, 155))
 
 	local config, fetchErr = RemoteConfig.fetch()
 	if not config then
@@ -818,15 +447,14 @@ local function handleCheckKey()
 		isValidating = false
 		return
 	end
-	cachedConfig = config
 
 	local valid, reason = RemoteConfig.validateKey(config, KeyBox.Text)
 	CheckKeyButton.Text = "CHECK KEY"
 
 	if valid then
-		setStatus("✓ " .. reasonToMessage(reason), Color3.fromRGB(90, 200, 120))
+		setStatus("Key accepted.", Color3.fromRGB(90, 200, 120))
 	else
-		setStatus("✕ " .. reasonToMessage(reason), Color3.fromRGB(220, 90, 90))
+		setStatus(reasonToMessage(reason), Color3.fromRGB(220, 90, 90))
 	end
 
 	isValidating = false
@@ -845,4 +473,4 @@ CheckKeyButton.MouseButton1Click:Connect(handleCheckKey)
 GetKeyButton.MouseButton1Click:Connect(handleGetKey)
 
 -- Note: client-side validation is a UX gate only, not tamper-proof security.
-setStatus("Enter your key to continue.", Color3.fromRGB(150, 150, 160))
+setStatus("Enter your key to continue.", Color3.fromRGB(145, 145, 155))
