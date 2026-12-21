@@ -1,0 +1,10 @@
+{
+  "store": "LuckyStore",
+  "keys": [
+    {
+      "key": "lucky",
+      "expires_at": null,
+      "enabled": true
+    }
+  ]
+}
