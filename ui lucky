@@ -1,6 +1,7 @@
 --[[
 	LuckyStore Key System
-	Draggable window, minimize-to-floating-icon, close with confirmation.
+	Draggable window, minimize-to-floating-icon, close with confirmation,
+	KEY / INFO tabs (expiry countdown, executor, user, platform).
 	No external image/asset dependency.
 ]]
 
@@ -62,6 +63,53 @@ local function setClipboardSafe(text)
 	return false
 end
 
+-- ======================= ENVIRONMENT INFO =======================
+local function getExecutorName()
+	local ok, name = pcall(function()
+		if identifyexecutor then
+			return identifyexecutor()
+		elseif getexecutorname then
+			return getexecutorname()
+		end
+		return nil
+	end)
+	if ok and name and name ~= "" then
+		return tostring(name)
+	end
+	return "Unknown executor"
+end
+
+local function getUsername()
+	local displayName = LocalPlayer.DisplayName
+	local username = LocalPlayer.Name
+	if displayName and displayName ~= username then
+		return displayName .. " (@" .. username .. ")"
+	end
+	return username
+end
+
+local function getPlatformLabel()
+	local ok, platformEnum = pcall(function()
+		return UserInputService:GetPlatform()
+	end)
+
+	if ok then
+		local mobilePlatforms = {
+			[Enum.Platform.IOS] = true,
+			[Enum.Platform.Android] = true,
+		}
+		if mobilePlatforms[platformEnum] then
+			return "Mobile"
+		end
+	end
+
+	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+		return "Mobile"
+	end
+
+	return "PC"
+end
+
 -- ======================= REMOTE CONFIG =======================
 local RemoteConfig = {}
 
@@ -101,45 +149,44 @@ function RemoteConfig.fetch()
 	}, nil
 end
 
+-- Returns: valid(bool), reason(string), matchedEntry(table|nil), expiresUnix(number|nil)
 function RemoteConfig.validateKey(config, inputKey)
 	if not config or not config.keys then
-		return false, "no_config"
+		return false, "no_config", nil, nil
 	end
 
 	inputKey = tostring(inputKey or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if inputKey == "" then
-		return false, "empty_key"
+		return false, "empty_key", nil, nil
 	end
 
 	for _, entry in ipairs(config.keys) do
 		if entry.key == inputKey then
 			if not entry.enabled then
-				return false, "disabled"
+				return false, "disabled", entry, nil
 			end
 
+			local expiresUnix = nil
 			if entry.expires_at ~= nil then
-				local expiresUnix = nil
 				local okParse, parsed = pcall(function()
 					return DateTime.fromIsoDate(entry.expires_at).UnixTimestamp
 				end)
 				if okParse then
 					expiresUnix = parsed
+				else
+					return false, "bad_expiry_format", entry, nil
 				end
 
-				if expiresUnix then
-					if os.time() >= expiresUnix then
-						return false, "expired"
-					end
-				else
-					return false, "bad_expiry_format"
+				if os.time() >= expiresUnix then
+					return false, "expired", entry, expiresUnix
 				end
 			end
 
-			return true, "ok"
+			return true, "ok", entry, expiresUnix
 		end
 	end
 
-	return false, "not_found"
+	return false, "not_found", nil, nil
 end
 
 -- ======================= ROOT GUI =======================
@@ -190,57 +237,71 @@ local function makeDraggable(dragHandle, target)
 	end)
 end
 
--- ======================= LS LOGO (vector, no asset) =======================
-local function buildLSLogo(parent, sizePx)
-	local badge = Instance.new("Frame")
-	badge.Name = "LSLogo"
-	badge.Size = UDim2.new(0, sizePx, 0, sizePx)
-	badge.BackgroundColor3 = Color3.fromRGB(26, 26, 31)
-	badge.BorderSizePixel = 0
-	badge.Parent = parent
+-- ======================= MARK (vector, no asset) =======================
+-- A diamond ring with a center dot. Flat, monochrome, no text glyph.
+local function buildMark(parent, sizePx)
+	local holder = Instance.new("Frame")
+	holder.Name = "Mark"
+	holder.Size = UDim2.new(0, sizePx, 0, sizePx)
+	holder.BackgroundTransparency = 1
+	holder.Parent = parent
 
-	local badgeCorner = Instance.new("UICorner")
-	badgeCorner.CornerRadius = UDim.new(0, math.floor(sizePx * 0.28))
-	badgeCorner.Parent = badge
+	local ringColor = Color3.fromRGB(205, 205, 212)
+	local dotColor = Color3.fromRGB(230, 230, 235)
 
-	local ring = Instance.new("UIStroke")
-	ring.Color = Color3.fromRGB(190, 190, 198)
-	ring.Transparency = 0.35
-	ring.Thickness = math.max(1, sizePx * 0.03)
-	ring.Parent = badge
+	-- Outer diamond: a square rotated 45°, hollow (stroke only).
+	local diamond = Instance.new("Frame")
+	diamond.Name = "OuterDiamond"
+	diamond.AnchorPoint = Vector2.new(0.5, 0.5)
+	diamond.Position = UDim2.fromScale(0.5, 0.5)
+	diamond.Size = UDim2.new(0, sizePx * 0.62, 0, sizePx * 0.62)
+	diamond.Rotation = 45
+	diamond.BackgroundTransparency = 1
+	diamond.BorderSizePixel = 0
+	diamond.Parent = holder
 
-	local text = Instance.new("TextLabel")
-	text.Name = "LSText"
-	text.Size = UDim2.fromScale(1, 1)
-	text.BackgroundTransparency = 1
-	text.Text = "LS"
-	text.Font = Enum.Font.GothamBlack
-	text.TextScaled = true
-	text.TextColor3 = Color3.fromRGB(225, 225, 230)
-	text.Parent = badge
+	local diamondCorner = Instance.new("UICorner")
+	diamondCorner.CornerRadius = UDim.new(0, math.max(1, sizePx * 0.05))
+	diamondCorner.Parent = diamond
 
-	local textPadding = Instance.new("UIPadding")
-	textPadding.PaddingTop = UDim.new(0, sizePx * 0.18)
-	textPadding.PaddingBottom = UDim.new(0, sizePx * 0.18)
-	textPadding.PaddingLeft = UDim.new(0, sizePx * 0.12)
-	textPadding.PaddingRight = UDim.new(0, sizePx * 0.12)
-	textPadding.Parent = text
+	local diamondStroke = Instance.new("UIStroke")
+	diamondStroke.Color = ringColor
+	diamondStroke.Thickness = math.max(1.5, sizePx * 0.05)
+	diamondStroke.Transparency = 0.08
+	diamondStroke.Parent = diamond
 
-	-- Thin underline accent beneath the "L" to suggest a keyhole/mark without color.
-	local accent = Instance.new("Frame")
-	accent.Name = "Accent"
-	accent.AnchorPoint = Vector2.new(0.5, 1)
-	accent.Position = UDim2.new(0.5, 0, 1, -math.floor(sizePx * 0.12))
-	accent.Size = UDim2.new(0, sizePx * 0.4, 0, math.max(1, sizePx * 0.045))
-	accent.BackgroundColor3 = Color3.fromRGB(150, 150, 158)
-	accent.BorderSizePixel = 0
-	accent.Parent = badge
+	-- Inner diamond, smaller, filled solid.
+	local innerDiamond = Instance.new("Frame")
+	innerDiamond.Name = "InnerDiamond"
+	innerDiamond.AnchorPoint = Vector2.new(0.5, 0.5)
+	innerDiamond.Position = UDim2.fromScale(0.5, 0.5)
+	innerDiamond.Size = UDim2.new(0, sizePx * 0.16, 0, sizePx * 0.16)
+	innerDiamond.Rotation = 45
+	innerDiamond.BackgroundColor3 = dotColor
+	innerDiamond.BorderSizePixel = 0
+	innerDiamond.Parent = holder
 
-	local accentCorner = Instance.new("UICorner")
-	accentCorner.CornerRadius = UDim.new(1, 0)
-	accentCorner.Parent = accent
+	local innerCorner = Instance.new("UICorner")
+	innerCorner.CornerRadius = UDim.new(0, math.max(1, sizePx * 0.03))
+	innerCorner.Parent = innerDiamond
 
-	return badge
+	-- Two short corner ticks top and bottom to suggest a compass/key mark.
+	for _, yScale in ipairs({0.06, 0.94}) do
+		local tick = Instance.new("Frame")
+		tick.Name = "Tick"
+		tick.AnchorPoint = Vector2.new(0.5, 0.5)
+		tick.Position = UDim2.new(0.5, 0, yScale, 0)
+		tick.Size = UDim2.new(0, math.max(1, sizePx * 0.05), 0, sizePx * 0.12)
+		tick.BackgroundColor3 = ringColor
+		tick.BorderSizePixel = 0
+		tick.Parent = holder
+
+		local tickCorner = Instance.new("UICorner")
+		tickCorner.CornerRadius = UDim.new(1, 0)
+		tickCorner.Parent = tick
+	end
+
+	return holder
 end
 
 -- ======================= MAIN WINDOW =======================
@@ -248,7 +309,7 @@ local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 MainFrame.Position = UDim2.fromScale(0.5, 0.5)
-MainFrame.Size = UDim2.new(0, 400, 0, 400)
+MainFrame.Size = UDim2.new(0, 400, 0, 460)
 MainFrame.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
 MainFrame.BorderSizePixel = 0
 MainFrame.ClipsDescendants = false
@@ -257,9 +318,9 @@ MainFrame.Parent = ScreenGui
 local function applyResponsiveSize()
 	local viewport = workspace.CurrentCamera.ViewportSize
 	if viewport.X < 500 then
-		MainFrame.Size = UDim2.new(0.86, 0, 0, 420)
+		MainFrame.Size = UDim2.new(0.86, 0, 0, 480)
 	else
-		MainFrame.Size = UDim2.new(0, 400, 0, 400)
+		MainFrame.Size = UDim2.new(0, 400, 0, 460)
 	end
 end
 applyResponsiveSize()
@@ -275,7 +336,7 @@ MainStroke.Transparency = 0.92
 MainStroke.Thickness = 1
 MainStroke.Parent = MainFrame
 
--- ===== Title bar (drag handle + logo + minimize/close) =====
+-- ===== Title bar =====
 local TitleBar = Instance.new("Frame")
 TitleBar.Name = "TitleBar"
 TitleBar.Size = UDim2.new(1, 0, 0, 48)
@@ -287,7 +348,6 @@ local TitleBarCorner = Instance.new("UICorner")
 TitleBarCorner.CornerRadius = UDim.new(0, 12)
 TitleBarCorner.Parent = TitleBar
 
--- Mask the bottom corners of the title bar so it reads as a flat strip, not a pill.
 local TitleBarMask = Instance.new("Frame")
 TitleBarMask.Name = "CornerMask"
 TitleBarMask.Size = UDim2.new(1, 0, 0, 12)
@@ -300,18 +360,18 @@ TitleBarMask.Parent = TitleBar
 local TitleLogoHolder = Instance.new("Frame")
 TitleLogoHolder.Name = "TitleLogoHolder"
 TitleLogoHolder.AnchorPoint = Vector2.new(0, 0.5)
-TitleLogoHolder.Position = UDim2.new(0, 10, 0.5, 0)
-TitleLogoHolder.Size = UDim2.new(0, 30, 0, 30)
+TitleLogoHolder.Position = UDim2.new(0, 12, 0.5, 0)
+TitleLogoHolder.Size = UDim2.new(0, 26, 0, 26)
 TitleLogoHolder.BackgroundTransparency = 1
 TitleLogoHolder.ZIndex = 2
 TitleLogoHolder.Parent = TitleBar
-buildLSLogo(TitleLogoHolder, 30)
+buildMark(TitleLogoHolder, 26)
 
 local TitleText = Instance.new("TextLabel")
 TitleText.Name = "TitleText"
 TitleText.AnchorPoint = Vector2.new(0, 0.5)
-TitleText.Position = UDim2.new(0, 50, 0.5, 0)
-TitleText.Size = UDim2.new(1, -140, 1, 0)
+TitleText.Position = UDim2.new(0, 48, 0.5, 0)
+TitleText.Size = UDim2.new(1, -138, 1, 0)
 TitleText.BackgroundTransparency = 1
 TitleText.Text = CONFIG.STORE_NAME
 TitleText.Font = Enum.Font.GothamSemibold
@@ -351,7 +411,6 @@ local function createTitleBarIconButton(name, posX, glyphBuilder)
 	return btn
 end
 
--- Minimize glyph: a short horizontal bar
 local MinimizeButton = createTitleBarIconButton("MinimizeButton", -42, function(btn)
 	local bar = Instance.new("Frame")
 	bar.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -363,7 +422,6 @@ local MinimizeButton = createTitleBarIconButton("MinimizeButton", -42, function(
 	bar.Parent = btn
 end)
 
--- Close glyph: an X made from two rotated bars
 local CloseButton = createTitleBarIconButton("CloseButton", -8, function(btn)
 	for _, rot in ipairs({45, -45}) do
 		local bar = Instance.new("Frame")
@@ -380,35 +438,93 @@ end)
 
 makeDraggable(TitleBar, MainFrame)
 
--- ===== Content area =====
-local Content = Instance.new("Frame")
-Content.Name = "Content"
-Content.Size = UDim2.new(1, 0, 1, -48)
-Content.Position = UDim2.new(0, 0, 0, 48)
-Content.BackgroundTransparency = 1
-Content.Parent = MainFrame
+-- ===== Tab bar =====
+local TabBar = Instance.new("Frame")
+TabBar.Name = "TabBar"
+TabBar.Size = UDim2.new(1, 0, 0, 36)
+TabBar.Position = UDim2.new(0, 0, 0, 48)
+TabBar.BackgroundTransparency = 1
+TabBar.Parent = MainFrame
 
-local ContentPadding = Instance.new("UIPadding")
-ContentPadding.PaddingTop = UDim.new(0, 22)
-ContentPadding.PaddingBottom = UDim.new(0, 22)
-ContentPadding.PaddingLeft = UDim.new(0, 26)
-ContentPadding.PaddingRight = UDim.new(0, 26)
-ContentPadding.Parent = Content
+local TabBarPadding = Instance.new("UIPadding")
+TabBarPadding.PaddingLeft = UDim.new(0, 26)
+TabBarPadding.PaddingRight = UDim.new(0, 26)
+TabBarPadding.PaddingTop = UDim.new(0, 8)
+TabBarPadding.Parent = TabBar
 
-local ContentLayout = Instance.new("UIListLayout")
-ContentLayout.FillDirection = Enum.FillDirection.Vertical
-ContentLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-ContentLayout.SortOrder = Enum.SortOrder.LayoutOrder
-ContentLayout.Padding = UDim.new(0, 14)
-ContentLayout.Parent = Content
+local TabBarLayout = Instance.new("UIListLayout")
+TabBarLayout.FillDirection = Enum.FillDirection.Horizontal
+TabBarLayout.SortOrder = Enum.SortOrder.LayoutOrder
+TabBarLayout.Padding = UDim.new(0, 8)
+TabBarLayout.Parent = TabBar
 
-local BigLogoHolder = Instance.new("Frame")
-BigLogoHolder.Name = "BigLogoHolder"
-BigLogoHolder.LayoutOrder = 1
-BigLogoHolder.Size = UDim2.new(0, 64, 0, 64)
-BigLogoHolder.BackgroundTransparency = 1
-BigLogoHolder.Parent = Content
-buildLSLogo(BigLogoHolder, 64)
+local function createTabButton(name, text, order)
+	local btn = Instance.new("TextButton")
+	btn.Name = name
+	btn.LayoutOrder = order
+	btn.Size = UDim2.new(0, 80, 1, 0)
+	btn.BackgroundColor3 = Color3.fromRGB(25, 25, 29)
+	btn.AutoButtonColor = false
+	btn.Text = text
+	btn.Font = Enum.Font.GothamSemibold
+	btn.TextSize = 12
+	btn.TextColor3 = Color3.fromRGB(150, 150, 158)
+	btn.Parent = TabBar
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 7)
+	corner.Parent = btn
+
+	return btn
+end
+
+local KeyTabButton = createTabButton("KeyTabButton", "KEY", 1)
+local InfoTabButton = createTabButton("InfoTabButton", "INFO", 2)
+
+local function setActiveTab(activeBtn, inactiveBtn)
+	TweenService:Create(activeBtn, TweenInfo.new(0.12), { BackgroundColor3 = Color3.fromRGB(42, 42, 48) }):Play()
+	activeBtn.TextColor3 = Color3.fromRGB(230, 230, 235)
+	TweenService:Create(inactiveBtn, TweenInfo.new(0.12), { BackgroundColor3 = Color3.fromRGB(25, 25, 29) }):Play()
+	inactiveBtn.TextColor3 = Color3.fromRGB(150, 150, 158)
+end
+
+-- ===== Content container (holds both tab pages) =====
+local ContentContainer = Instance.new("Frame")
+ContentContainer.Name = "ContentContainer"
+ContentContainer.Size = UDim2.new(1, 0, 1, -84)
+ContentContainer.Position = UDim2.new(0, 0, 0, 84)
+ContentContainer.BackgroundTransparency = 1
+ContentContainer.Parent = MainFrame
+
+-- ===== KEY tab page =====
+local KeyPage = Instance.new("Frame")
+KeyPage.Name = "KeyPage"
+KeyPage.Size = UDim2.fromScale(1, 1)
+KeyPage.BackgroundTransparency = 1
+KeyPage.Visible = true
+KeyPage.Parent = ContentContainer
+
+local KeyPagePadding = Instance.new("UIPadding")
+KeyPagePadding.PaddingTop = UDim.new(0, 16)
+KeyPagePadding.PaddingBottom = UDim.new(0, 22)
+KeyPagePadding.PaddingLeft = UDim.new(0, 26)
+KeyPagePadding.PaddingRight = UDim.new(0, 26)
+KeyPagePadding.Parent = KeyPage
+
+local KeyPageLayout = Instance.new("UIListLayout")
+KeyPageLayout.FillDirection = Enum.FillDirection.Vertical
+KeyPageLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+KeyPageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+KeyPageLayout.Padding = UDim.new(0, 14)
+KeyPageLayout.Parent = KeyPage
+
+local BigMarkHolder = Instance.new("Frame")
+BigMarkHolder.Name = "BigMarkHolder"
+BigMarkHolder.LayoutOrder = 1
+BigMarkHolder.Size = UDim2.new(0, 60, 0, 60)
+BigMarkHolder.BackgroundTransparency = 1
+BigMarkHolder.Parent = KeyPage
+buildMark(BigMarkHolder, 60)
 
 local Subtitle = Instance.new("TextLabel")
 Subtitle.Name = "Subtitle"
@@ -420,7 +536,7 @@ Subtitle.Font = Enum.Font.Gotham
 Subtitle.TextSize = 13
 Subtitle.TextColor3 = Color3.fromRGB(145, 145, 155)
 Subtitle.TextXAlignment = Enum.TextXAlignment.Center
-Subtitle.Parent = Content
+Subtitle.Parent = KeyPage
 
 local StatusLabel = Instance.new("TextLabel")
 StatusLabel.Name = "StatusLabel"
@@ -433,7 +549,7 @@ StatusLabel.TextSize = 13
 StatusLabel.TextColor3 = Color3.fromRGB(145, 145, 155)
 StatusLabel.TextXAlignment = Enum.TextXAlignment.Center
 StatusLabel.TextWrapped = true
-StatusLabel.Parent = Content
+StatusLabel.Parent = KeyPage
 
 local function setStatus(text, color)
 	StatusLabel.Text = text
@@ -446,7 +562,7 @@ InputHolder.LayoutOrder = 4
 InputHolder.Size = UDim2.new(1, 0, 0, 44)
 InputHolder.BackgroundColor3 = Color3.fromRGB(25, 25, 29)
 InputHolder.BorderSizePixel = 0
-InputHolder.Parent = Content
+InputHolder.Parent = KeyPage
 
 local InputCorner = Instance.new("UICorner")
 InputCorner.CornerRadius = UDim.new(0, 9)
@@ -480,7 +596,7 @@ KeyBox.FocusLost:Connect(function()
 	TweenService:Create(InputStroke, TweenInfo.new(0.15), { Transparency = 0.88, Thickness = 1 }):Play()
 end)
 
-local function createActionButton(name, text, order, bgColor)
+local function createActionButton(name, text, order, bgColor, parentPage)
 	local Btn = Instance.new("TextButton")
 	Btn.Name = name
 	Btn.LayoutOrder = order
@@ -491,7 +607,7 @@ local function createActionButton(name, text, order, bgColor)
 	Btn.Font = Enum.Font.GothamSemibold
 	Btn.TextSize = 15
 	Btn.TextColor3 = Color3.fromRGB(240, 240, 245)
-	Btn.Parent = Content
+	Btn.Parent = parentPage
 
 	local Corner = Instance.new("UICorner")
 	Corner.CornerRadius = UDim.new(0, 9)
@@ -520,8 +636,133 @@ local function createActionButton(name, text, order, bgColor)
 	return Btn
 end
 
-local CheckKeyButton = createActionButton("CheckKeyButton", "CHECK KEY", 5, Color3.fromRGB(42, 42, 48))
-local GetKeyButton = createActionButton("GetKeyButton", "GET KEY", 6, Color3.fromRGB(28, 28, 33))
+local CheckKeyButton = createActionButton("CheckKeyButton", "CHECK KEY", 5, Color3.fromRGB(42, 42, 48), KeyPage)
+local GetKeyButton = createActionButton("GetKeyButton", "GET KEY", 6, Color3.fromRGB(28, 28, 33), KeyPage)
+
+-- ===== INFO tab page =====
+local InfoPage = Instance.new("Frame")
+InfoPage.Name = "InfoPage"
+InfoPage.Size = UDim2.fromScale(1, 1)
+InfoPage.BackgroundTransparency = 1
+InfoPage.Visible = false
+InfoPage.Parent = ContentContainer
+
+local InfoPagePadding = Instance.new("UIPadding")
+InfoPagePadding.PaddingTop = UDim.new(0, 16)
+InfoPagePadding.PaddingBottom = UDim.new(0, 22)
+InfoPagePadding.PaddingLeft = UDim.new(0, 26)
+InfoPagePadding.PaddingRight = UDim.new(0, 26)
+InfoPagePadding.Parent = InfoPage
+
+local InfoPageLayout = Instance.new("UIListLayout")
+InfoPageLayout.FillDirection = Enum.FillDirection.Vertical
+InfoPageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+InfoPageLayout.Padding = UDim.new(0, 10)
+InfoPageLayout.Parent = InfoPage
+
+local function createInfoRow(order, label)
+	local row = Instance.new("Frame")
+	row.Name = "InfoRow_" .. label
+	row.LayoutOrder = order
+	row.Size = UDim2.new(1, 0, 0, 52)
+	row.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+	row.BorderSizePixel = 0
+	row.Parent = InfoPage
+
+	local rowCorner = Instance.new("UICorner")
+	rowCorner.CornerRadius = UDim.new(0, 8)
+	rowCorner.Parent = row
+
+	local rowPadding = Instance.new("UIPadding")
+	rowPadding.PaddingLeft = UDim.new(0, 14)
+	rowPadding.PaddingRight = UDim.new(0, 14)
+	rowPadding.Parent = row
+
+	local labelText = Instance.new("TextLabel")
+	labelText.Name = "Label"
+	labelText.AnchorPoint = Vector2.new(0, 0.5)
+	labelText.Position = UDim2.new(0, 0, 0.5, 0)
+	labelText.Size = UDim2.new(0, 110, 1, 0)
+	labelText.BackgroundTransparency = 1
+	labelText.Text = label
+	labelText.Font = Enum.Font.Gotham
+	labelText.TextSize = 12
+	labelText.TextColor3 = Color3.fromRGB(140, 140, 150)
+	labelText.TextXAlignment = Enum.TextXAlignment.Left
+	labelText.Parent = row
+
+	local valueText = Instance.new("TextLabel")
+	valueText.Name = "Value"
+	valueText.AnchorPoint = Vector2.new(1, 0.5)
+	valueText.Position = UDim2.new(1, 0, 0.5, 0)
+	valueText.Size = UDim2.new(1, -120, 1, 0)
+	valueText.BackgroundTransparency = 1
+	valueText.Text = "-"
+	valueText.Font = Enum.Font.GothamMedium
+	valueText.TextSize = 12
+	valueText.TextColor3 = Color3.fromRGB(225, 225, 230)
+	valueText.TextXAlignment = Enum.TextXAlignment.Right
+	valueText.TextTruncate = Enum.TextTruncate.AtEnd
+	valueText.Parent = row
+
+	return valueText
+end
+
+local ExpiryValue = createInfoRow(1, "Key expiry")
+local ExecutorValue = createInfoRow(2, "Executor")
+local UserValue = createInfoRow(3, "Username")
+local PlatformValue = createInfoRow(4, "Platform")
+
+ExecutorValue.Text = getExecutorName()
+UserValue.Text = getUsername()
+PlatformValue.Text = getPlatformLabel()
+ExpiryValue.Text = "Check a key first"
+
+KeyTabButton.MouseButton1Click:Connect(function()
+	KeyPage.Visible = true
+	InfoPage.Visible = false
+	setActiveTab(KeyTabButton, InfoTabButton)
+end)
+
+InfoTabButton.MouseButton1Click:Connect(function()
+	KeyPage.Visible = false
+	InfoPage.Visible = true
+	setActiveTab(InfoTabButton, KeyTabButton)
+end)
+
+setActiveTab(KeyTabButton, InfoTabButton)
+
+-- ===== Expiry countdown ticker =====
+local activeExpiryUnix = nil -- nil = no active countdown; -1 sentinel = "no expiration"
+
+local function formatCountdown(secondsLeft)
+	if secondsLeft <= 0 then
+		return "Expired"
+	end
+	local days = math.floor(secondsLeft / 86400)
+	local hours = math.floor((secondsLeft % 86400) / 3600)
+	local minutes = math.floor((secondsLeft % 3600) / 60)
+	local seconds = secondsLeft % 60
+	if days > 0 then
+		return string.format("%dd %dh %dm", days, hours, minutes)
+	elseif hours > 0 then
+		return string.format("%dh %dm %ds", hours, minutes, seconds)
+	else
+		return string.format("%dm %ds", minutes, seconds)
+	end
+end
+
+task.spawn(function()
+	while true do
+		if activeExpiryUnix == -1 then
+			ExpiryValue.Text = "No expiration"
+		elseif activeExpiryUnix then
+			local secondsLeft = activeExpiryUnix - os.time()
+			ExpiryValue.Text = formatCountdown(secondsLeft)
+		end
+		task.wait(1)
+	end
+end)
 
 -- ======================= FLOATING MINIMIZED ICON =======================
 local FloatingIcon = Instance.new("Frame")
@@ -529,9 +770,20 @@ FloatingIcon.Name = "FloatingIcon"
 FloatingIcon.AnchorPoint = Vector2.new(0.5, 0.5)
 FloatingIcon.Position = UDim2.new(0, 60, 0, 120)
 FloatingIcon.Size = UDim2.new(0, 52, 0, 52)
-FloatingIcon.BackgroundTransparency = 1
+FloatingIcon.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+FloatingIcon.BorderSizePixel = 0
 FloatingIcon.Visible = false
 FloatingIcon.Parent = ScreenGui
+
+local FloatingIconCorner = Instance.new("UICorner")
+FloatingIconCorner.CornerRadius = UDim.new(1, 0)
+FloatingIconCorner.Parent = FloatingIcon
+
+local FloatingIconStroke = Instance.new("UIStroke")
+FloatingIconStroke.Color = Color3.fromRGB(255, 255, 255)
+FloatingIconStroke.Transparency = 0.85
+FloatingIconStroke.Thickness = 1
+FloatingIconStroke.Parent = FloatingIcon
 
 local FloatingButton = Instance.new("TextButton")
 FloatingButton.Name = "FloatingButton"
@@ -539,9 +791,8 @@ FloatingButton.Size = UDim2.fromScale(1, 1)
 FloatingButton.BackgroundTransparency = 1
 FloatingButton.Text = ""
 FloatingButton.Parent = FloatingIcon
-buildLSLogo(FloatingButton, 52)
+buildMark(FloatingButton, 52)
 
-local floatingDragged = false
 do
 	local dragging = false
 	local dragStart = nil
@@ -730,13 +981,21 @@ local function handleCheckKey()
 		return
 	end
 
-	local valid, reason = RemoteConfig.validateKey(config, KeyBox.Text)
+	local valid, reason, matchedEntry, expiresUnix = RemoteConfig.validateKey(config, KeyBox.Text)
 	CheckKeyButton.Text = "CHECK KEY"
 
 	if valid then
 		setStatus("Key accepted.", Color3.fromRGB(90, 200, 120))
+		if matchedEntry and matchedEntry.expires_at == nil then
+			activeExpiryUnix = -1
+		else
+			activeExpiryUnix = expiresUnix
+		end
 	else
 		setStatus(reasonToMessage(reason), Color3.fromRGB(220, 90, 90))
+		if reason == "expired" then
+			activeExpiryUnix = expiresUnix
+		end
 	end
 
 	isValidating = false
