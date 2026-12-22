@@ -1,10 +1,9 @@
 --[[
-	LuckyStore Key System + SWAT Simulator v3
+	LuckyStore Key System
 	Window 1: Key entry (drag/minimize/close, KEY+INFO tabs, HH:MM:SS countdown, auto-kick).
 	On valid key -> window 1 destroyed, window 2 (game chooser) opens.
-	Window 2: CHOOSE YOUR SCRIPT -> FPS BOOST / SWAT SIMULATOR cards.
+	Window 2: CHOOSE YOUR SCRIPT -> FPS BOOST card -> window 3.
 	Window 3: single BOOST FPS ON/OFF toggle, applies maximum optimization live.
-	Window 4: SWAT SIMULATOR — switch toggles, HEAD/BODY multi-select, remote pickup, instant interact.
 	No external image/asset dependency.
 ]]
 
@@ -30,31 +29,57 @@ local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- ======================= PERSISTENT KEY ACTIVATION =======================
+-- ======================= PERSISTENT KEY ACTIVATION (survives re-execute/rejoin) =======================
+-- Stores, per key name, the unix time it was FIRST activated. A duration-based key's
+-- expiry is computed from that stored time, not from this run's SCRIPT_START_TIME,
+-- so re-executing or rejoining does not reset the countdown.
 local ACTIVATION_FILE = "LuckyStore_activations.json"
 local hasFileIO = (writefile ~= nil and readfile ~= nil and isfile ~= nil)
 
 local function loadActivations()
-	if not hasFileIO then return {} end
+	if not hasFileIO then
+		return {}
+	end
 	local okExists, exists = pcall(isfile, ACTIVATION_FILE)
-	if not okExists or not exists then return {} end
+	if not okExists or not exists then
+		return {}
+	end
 	local okRead, content = pcall(readfile, ACTIVATION_FILE)
-	if not okRead or not content or content == "" then return {} end
-	local okDecode, decoded = pcall(function() return HttpService:JSONDecode(content) end)
-	if not okDecode or type(decoded) ~= "table" then return {} end
+	if not okRead or not content or content == "" then
+		return {}
+	end
+	local okDecode, decoded = pcall(function()
+		return HttpService:JSONDecode(content)
+	end)
+	if not okDecode or type(decoded) ~= "table" then
+		return {}
+	end
 	return decoded
 end
 
 local function saveActivations(activations)
-	if not hasFileIO then return end
-	local okEncode, encoded = pcall(function() return HttpService:JSONEncode(activations) end)
-	if okEncode then pcall(writefile, ACTIVATION_FILE, encoded) end
+	if not hasFileIO then
+		return
+	end
+	local okEncode, encoded = pcall(function()
+		return HttpService:JSONEncode(activations)
+	end)
+	if okEncode then
+		pcall(writefile, ACTIVATION_FILE, encoded)
+	end
 end
 
+-- Returns the unix time this key was first activated, recording it on first use.
+-- Falls back to this run's start time (resets every execute) if the executor has
+-- no file I/O at all — there is nowhere else to persist it client-side.
 local function getOrCreateActivationTime(keyName)
-	if not hasFileIO then return SCRIPT_START_TIME end
+	if not hasFileIO then
+		return SCRIPT_START_TIME
+	end
 	local activations = loadActivations()
-	if activations[keyName] then return activations[keyName] end
+	if activations[keyName] then
+		return activations[keyName]
+	end
 	activations[keyName] = SCRIPT_START_TIME
 	saveActivations(activations)
 	return SCRIPT_START_TIME
@@ -70,13 +95,13 @@ local PALETTE = {
 	textPrimary = Color3.fromRGB(230, 230, 236),
 	textSecondary = Color3.fromRGB(150, 150, 158),
 	textMuted = Color3.fromRGB(120, 120, 130),
-	accent = Color3.fromRGB(196, 158, 76),
+	accent = Color3.fromRGB(196, 158, 76), -- muted gold, used sparingly
 	accentDim = Color3.fromRGB(70, 60, 32),
 	success = Color3.fromRGB(95, 198, 125),
 	danger = Color3.fromRGB(215, 95, 95),
 }
 
--- ======================= HTTP =======================
+-- ======================= HTTP ABSTRACTION =======================
 local function getHttpGet()
 	if syn and syn.request then
 		return function(url)
@@ -95,14 +120,19 @@ local function getHttpGet()
 		end
 	elseif game.HttpGet then
 		return function(url)
-			local ok, body = pcall(function() return game:HttpGet(url) end)
+			local ok, body = pcall(function()
+				return game:HttpGet(url)
+			end)
 			return ok, body
 		end
+	else
+		return nil
 	end
-	return nil
 end
+
 local httpGet = getHttpGet()
 
+-- ======================= CLIPBOARD ABSTRACTION =======================
 local function setClipboardSafe(text)
 	local fn = setclipboard or set_clipboard or toclipboard
 	if fn then
@@ -112,14 +142,19 @@ local function setClipboardSafe(text)
 	return false
 end
 
--- ======================= ENV INFO =======================
+-- ======================= ENVIRONMENT INFO =======================
 local function getExecutorName()
 	local ok, name = pcall(function()
-		if identifyexecutor then return identifyexecutor()
-		elseif getexecutorname then return getexecutorname() end
+		if identifyexecutor then
+			return identifyexecutor()
+		elseif getexecutorname then
+			return getexecutorname()
+		end
 		return nil
 	end)
-	if ok and name and name ~= "" then return tostring(name) end
+	if ok and name and name ~= "" then
+		return tostring(name)
+	end
 	return "Unknown executor"
 end
 
@@ -133,12 +168,24 @@ local function getUsername()
 end
 
 local function getPlatformLabel()
-	local ok, platformEnum = pcall(function() return UserInputService:GetPlatform() end)
+	local ok, platformEnum = pcall(function()
+		return UserInputService:GetPlatform()
+	end)
+
 	if ok then
-		local mobile = { [Enum.Platform.IOS] = true, [Enum.Platform.Android] = true }
-		if mobile[platformEnum] then return "Mobile" end
+		local mobilePlatforms = {
+			[Enum.Platform.IOS] = true,
+			[Enum.Platform.Android] = true,
+		}
+		if mobilePlatforms[platformEnum] then
+			return "Mobile"
+		end
 	end
-	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then return "Mobile" end
+
+	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+		return "Mobile"
+	end
+
 	return "PC"
 end
 
@@ -146,51 +193,94 @@ end
 local RemoteConfig = {}
 
 function RemoteConfig.fetch()
-	if not httpGet then return nil, "no_http_capability" end
+	if not httpGet then
+		return nil, "no_http_capability"
+	end
+
 	local ok, body = httpGet(CONFIG.REMOTE_CONFIG_URL)
-	if not ok or not body or body == "" then return nil, "http_failure" end
-	local decodeOk, decoded = pcall(function() return HttpService:JSONDecode(body) end)
-	if not decodeOk or type(decoded) ~= "table" then return nil, "malformed_json" end
-	if type(decoded.store) ~= "string" or type(decoded.keys) ~= "table" then return nil, "invalid_structure" end
+	if not ok or not body or body == "" then
+		return nil, "http_failure"
+	end
+
+	local decodeOk, decoded = pcall(function()
+		return HttpService:JSONDecode(body)
+	end)
+	if not decodeOk or type(decoded) ~= "table" then
+		return nil, "malformed_json"
+	end
+
+	if type(decoded.store) ~= "string" or type(decoded.keys) ~= "table" then
+		return nil, "invalid_structure"
+	end
+
 	local cleanKeys = {}
 	for _, entry in ipairs(decoded.keys) do
 		if type(entry) == "table" and type(entry.key) == "string" and type(entry.enabled) == "boolean" then
 			local durationOk = entry.duration_seconds == nil or type(entry.duration_seconds) == "number"
 			local expiresOk = entry.expires_at == nil or type(entry.expires_at) == "string"
-			if durationOk and expiresOk then table.insert(cleanKeys, entry) end
+			if durationOk and expiresOk then
+				table.insert(cleanKeys, entry)
+			end
 		end
 	end
-	return { store = decoded.store, keys = cleanKeys }, nil
+
+	return {
+		store = decoded.store,
+		keys = cleanKeys,
+	}, nil
 end
 
+-- Returns: valid(bool), reason(string), matchedEntry(table|nil), expiresUnix(number|nil, -1 = no expiry)
 function RemoteConfig.validateKey(config, inputKey)
-	if not config or not config.keys then return false, "no_config", nil, nil end
+	if not config or not config.keys then
+		return false, "no_config", nil, nil
+	end
+
 	inputKey = tostring(inputKey or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if inputKey == "" then return false, "empty_key", nil, nil end
+	if inputKey == "" then
+		return false, "empty_key", nil, nil
+	end
+
 	for _, entry in ipairs(config.keys) do
 		if entry.key == inputKey then
-			if not entry.enabled then return false, "disabled", entry, nil end
+			if not entry.enabled then
+				return false, "disabled", entry, nil
+			end
+
 			local expiresUnix
+
 			if entry.duration_seconds ~= nil then
 				expiresUnix = getOrCreateActivationTime(entry.key) + entry.duration_seconds
 			elseif entry.expires_at ~= nil then
-				local okParse, parsed = pcall(function() return DateTime.fromIsoDate(entry.expires_at).UnixTimestamp end)
-				if okParse then expiresUnix = parsed
-				else return false, "bad_expiry_format", entry, nil end
+				local okParse, parsed = pcall(function()
+					return DateTime.fromIsoDate(entry.expires_at).UnixTimestamp
+				end)
+				if okParse then
+					expiresUnix = parsed
+				else
+					return false, "bad_expiry_format", entry, nil
+				end
 			else
 				expiresUnix = -1
 			end
-			if expiresUnix ~= -1 and os.time() >= expiresUnix then return false, "expired", entry, expiresUnix end
+
+			if expiresUnix ~= -1 and os.time() >= expiresUnix then
+				return false, "expired", entry, expiresUnix
+			end
+
 			return true, "ok", entry, expiresUnix
 		end
 	end
+
 	return false, "not_found", nil, nil
 end
 
 -- ======================= ROOT GUI =======================
 local function destroyExisting()
 	local existing = PlayerGui:FindFirstChild("LuckyStore_ScreenGui")
-	if existing then existing:Destroy() end
+	if existing then
+		existing:Destroy()
+	end
 end
 destroyExisting()
 
@@ -202,23 +292,33 @@ ScreenGui.IgnoreGuiInset = true
 ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = PlayerGui
 
--- ======================= HELPERS =======================
+-- ======================= SHARED HELPERS =======================
 local function makeDraggable(dragHandle, target)
-	local dragging, dragStart, startPos = false, nil, nil
+	local dragging = false
+	local dragStart = nil
+	local startPos = nil
+
 	dragHandle.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
 			dragStart = input.Position
 			startPos = target.Position
+
 			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then dragging = false end
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
 			end)
 		end
 	end)
+
 	dragHandle.InputChanged:Connect(function(input)
 		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - dragStart
-			target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			target.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
 		end
 	end)
 end
@@ -230,35 +330,70 @@ local function buildMark(parent, sizePx, accentOn)
 	badge.BackgroundColor3 = PALETTE.panelBgAlt
 	badge.BorderSizePixel = 0
 	badge.Parent = parent
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, math.floor(sizePx * 0.3))
-	corner.Parent = badge
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = accentOn and PALETTE.accent or Color3.fromRGB(200, 200, 208)
-	stroke.Thickness = math.max(1, sizePx * 0.03)
-	stroke.Transparency = accentOn and 0.2 or 0.55
-	stroke.Parent = badge
+
+	local badgeCorner = Instance.new("UICorner")
+	badgeCorner.CornerRadius = UDim.new(0, math.floor(sizePx * 0.3))
+	badgeCorner.Parent = badge
+
+	local outerStroke = Instance.new("UIStroke")
+	outerStroke.Color = accentOn and PALETTE.accent or Color3.fromRGB(200, 200, 208)
+	outerStroke.Thickness = math.max(1, sizePx * 0.03)
+	outerStroke.Transparency = accentOn and 0.2 or 0.55
+	outerStroke.Parent = badge
+
+	local innerGlow = Instance.new("Frame")
+	innerGlow.Name = "InnerGlow"
+	innerGlow.AnchorPoint = Vector2.new(0.5, 0)
+	innerGlow.Position = UDim2.new(0.5, 0, 0, 0)
+	innerGlow.Size = UDim2.new(1, 0, 0.5, 0)
+	innerGlow.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	innerGlow.BackgroundTransparency = 0.95
+	innerGlow.BorderSizePixel = 0
+	innerGlow.ZIndex = badge.ZIndex + 1
+	innerGlow.Parent = badge
+
+	local innerGlowCorner = Instance.new("UICorner")
+	innerGlowCorner.CornerRadius = UDim.new(0, math.floor(sizePx * 0.3))
+	innerGlowCorner.Parent = innerGlow
+
 	local text = Instance.new("TextLabel")
+	text.Name = "LSText"
 	text.Size = UDim2.fromScale(1, 1)
 	text.BackgroundTransparency = 1
 	text.Text = "LS"
 	text.Font = Enum.Font.GothamBlack
 	text.TextScaled = true
 	text.TextColor3 = PALETTE.textPrimary
+	text.ZIndex = badge.ZIndex + 2
 	text.Parent = badge
+
+	local textPadding = Instance.new("UIPadding")
+	textPadding.PaddingTop = UDim.new(0, sizePx * 0.22)
+	textPadding.PaddingBottom = UDim.new(0, sizePx * 0.28)
+	textPadding.PaddingLeft = UDim.new(0, sizePx * 0.14)
+	textPadding.PaddingRight = UDim.new(0, sizePx * 0.14)
+	textPadding.Parent = text
+
 	local accentBar = Instance.new("Frame")
+	accentBar.Name = "Accent"
 	accentBar.AnchorPoint = Vector2.new(0.5, 1)
 	accentBar.Position = UDim2.new(0.5, 0, 1, -math.floor(sizePx * 0.14))
 	accentBar.Size = UDim2.new(0, sizePx * 0.34, 0, math.max(1, sizePx * 0.045))
 	accentBar.BackgroundColor3 = accentOn and PALETTE.accent or Color3.fromRGB(160, 160, 168)
 	accentBar.BorderSizePixel = 0
+	accentBar.ZIndex = badge.ZIndex + 2
 	accentBar.Parent = badge
-	local ac = Instance.new("UICorner")
-	ac.CornerRadius = UDim.new(1, 0)
-	ac.Parent = accentBar
+
+	local accentCorner = Instance.new("UICorner")
+	accentCorner.CornerRadius = UDim.new(1, 0)
+	accentCorner.Parent = accentBar
+
 	return badge
 end
 
+-- Builds a standard window shell (card, title bar with logo/title, minimize, close,
+-- draggable, close-confirmation popup). Returns the window frame, the body container
+-- to fill with page content, and the floating-minimize/close wiring already connected.
 local function buildWindowShell(opts)
 	local width = opts.width or 300
 	local height = opts.height or 340
@@ -286,48 +421,53 @@ local function buildWindowShell(opts)
 	applyResponsiveSize()
 	workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(applyResponsiveSize)
 
-	local wc = Instance.new("UICorner")
-	wc.CornerRadius = UDim.new(0, 14)
-	wc.Parent = Window
-	local ws = Instance.new("UIStroke")
-	ws.Color = Color3.fromRGB(255, 255, 255)
-	ws.Transparency = 0.9
-	ws.Thickness = 1
-	ws.Parent = Window
+	local WindowCorner = Instance.new("UICorner")
+	WindowCorner.CornerRadius = UDim.new(0, 14)
+	WindowCorner.Parent = Window
 
+	local WindowStroke = Instance.new("UIStroke")
+	WindowStroke.Color = Color3.fromRGB(255, 255, 255)
+	WindowStroke.Transparency = 0.9
+	WindowStroke.Thickness = 1
+	WindowStroke.Parent = Window
+
+	-- Title bar
 	local TitleBar = Instance.new("Frame")
 	TitleBar.Name = "TitleBar"
 	TitleBar.Size = UDim2.new(1, 0, 0, 44)
 	TitleBar.BackgroundColor3 = PALETTE.titleBarBg
 	TitleBar.BorderSizePixel = 0
 	TitleBar.Parent = Window
-	local tbc = Instance.new("UICorner")
-	tbc.CornerRadius = UDim.new(0, 14)
-	tbc.Parent = TitleBar
-	local tbm = Instance.new("Frame")
-	tbm.Size = UDim2.new(1, 0, 0, 14)
-	tbm.Position = UDim2.new(0, 0, 1, -14)
-	tbm.BackgroundColor3 = PALETTE.titleBarBg
-	tbm.BorderSizePixel = 0
-	tbm.ZIndex = 1
-	tbm.Parent = TitleBar
-	local tbd = Instance.new("Frame")
-	tbd.Size = UDim2.new(1, 0, 0, 1)
-	tbd.Position = UDim2.new(0, 0, 1, 0)
-	tbd.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	tbd.BackgroundTransparency = 0.92
-	tbd.BorderSizePixel = 0
-	tbd.ZIndex = 2
-	tbd.Parent = TitleBar
 
-	local LogoHolder = Instance.new("Frame")
-	LogoHolder.AnchorPoint = Vector2.new(0, 0.5)
-	LogoHolder.Position = UDim2.new(0, 12, 0.5, 0)
-	LogoHolder.Size = UDim2.new(0, 26, 0, 26)
-	LogoHolder.BackgroundTransparency = 1
-	LogoHolder.ZIndex = 2
-	LogoHolder.Parent = TitleBar
-	buildMark(LogoHolder, 26, opts.accentTitle)
+	local TitleBarCorner = Instance.new("UICorner")
+	TitleBarCorner.CornerRadius = UDim.new(0, 14)
+	TitleBarCorner.Parent = TitleBar
+
+	local TitleBarMask = Instance.new("Frame")
+	TitleBarMask.Size = UDim2.new(1, 0, 0, 14)
+	TitleBarMask.Position = UDim2.new(0, 0, 1, -14)
+	TitleBarMask.BackgroundColor3 = PALETTE.titleBarBg
+	TitleBarMask.BorderSizePixel = 0
+	TitleBarMask.ZIndex = 1
+	TitleBarMask.Parent = TitleBar
+
+	local TitleBarDivider = Instance.new("Frame")
+	TitleBarDivider.Size = UDim2.new(1, 0, 0, 1)
+	TitleBarDivider.Position = UDim2.new(0, 0, 1, 0)
+	TitleBarDivider.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	TitleBarDivider.BackgroundTransparency = 0.92
+	TitleBarDivider.BorderSizePixel = 0
+	TitleBarDivider.ZIndex = 2
+	TitleBarDivider.Parent = TitleBar
+
+	local TitleLogoHolder = Instance.new("Frame")
+	TitleLogoHolder.AnchorPoint = Vector2.new(0, 0.5)
+	TitleLogoHolder.Position = UDim2.new(0, 12, 0.5, 0)
+	TitleLogoHolder.Size = UDim2.new(0, 26, 0, 26)
+	TitleLogoHolder.BackgroundTransparency = 1
+	TitleLogoHolder.ZIndex = 2
+	TitleLogoHolder.Parent = TitleBar
+	buildMark(TitleLogoHolder, 26, opts.accentTitle)
 
 	local TitleTextLabel = Instance.new("TextLabel")
 	TitleTextLabel.AnchorPoint = Vector2.new(0, 0.5)
@@ -342,7 +482,7 @@ local function buildWindowShell(opts)
 	TitleTextLabel.ZIndex = 2
 	TitleTextLabel.Parent = TitleBar
 
-	local function makeIconButton(name, posX, glyphBuilder)
+	local function createTitleBarIconButton(name, posX, glyphBuilder)
 		local btn = Instance.new("TextButton")
 		btn.Name = name
 		btn.AnchorPoint = Vector2.new(1, 0.5)
@@ -353,20 +493,26 @@ local function buildWindowShell(opts)
 		btn.Text = ""
 		btn.ZIndex = 2
 		btn.Parent = TitleBar
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 7)
-		c.Parent = btn
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 7)
+		corner.Parent = btn
+
 		btn.MouseEnter:Connect(function()
 			TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBgAlt }):Play()
 		end)
 		btn.MouseLeave:Connect(function()
 			TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBg }):Play()
 		end)
-		if glyphBuilder then glyphBuilder(btn) end
+
+		if glyphBuilder then
+			glyphBuilder(btn)
+		end
+
 		return btn
 	end
 
-	local MinimizeButton = makeIconButton("MinimizeButton", -38, function(btn)
+	local MinimizeButton = createTitleBarIconButton("MinimizeButton", -38, function(btn)
 		local bar = Instance.new("Frame")
 		bar.AnchorPoint = Vector2.new(0.5, 0.5)
 		bar.Position = UDim2.fromScale(0.5, 0.55)
@@ -377,7 +523,7 @@ local function buildWindowShell(opts)
 		bar.Parent = btn
 	end)
 
-	local CloseButton = makeIconButton("CloseButton", -6, function(btn)
+	local CloseButton = createTitleBarIconButton("CloseButton", -6, function(btn)
 		for _, rot in ipairs({45, -45}) do
 			local bar = Instance.new("Frame")
 			bar.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -393,6 +539,7 @@ local function buildWindowShell(opts)
 
 	makeDraggable(TitleBar, Window)
 
+	-- Body container
 	local Body = Instance.new("Frame")
 	Body.Name = "Body"
 	Body.Size = UDim2.new(1, 0, 1, -44)
@@ -400,6 +547,7 @@ local function buildWindowShell(opts)
 	Body.BackgroundTransparency = 1
 	Body.Parent = Window
 
+	-- Floating minimized icon
 	local FloatingIcon = Instance.new("Frame")
 	FloatingIcon.Name = "FloatingIcon"
 	FloatingIcon.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -408,6 +556,7 @@ local function buildWindowShell(opts)
 	FloatingIcon.BackgroundTransparency = 1
 	FloatingIcon.Visible = false
 	FloatingIcon.Parent = ScreenGui
+
 	local FloatingButton = Instance.new("TextButton")
 	FloatingButton.Size = UDim2.fromScale(1, 1)
 	FloatingButton.BackgroundTransparency = 1
@@ -416,25 +565,39 @@ local function buildWindowShell(opts)
 	buildMark(FloatingButton, 46, opts.accentTitle)
 
 	do
-		local dragging, dragStart, startPos, moved = false, nil, nil, false
+		local dragging = false
+		local dragStart = nil
+		local startPos = nil
+		local moved = false
+
 		FloatingButton.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				dragging = true
 				moved = false
 				dragStart = input.Position
 				startPos = FloatingIcon.Position
+
 				input.Changed:Connect(function()
-					if input.UserInputState == Enum.UserInputState.End then dragging = false end
+					if input.UserInputState == Enum.UserInputState.End then
+						dragging = false
+					end
 				end)
 			end
 		end)
+
 		FloatingButton.InputChanged:Connect(function(input)
 			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 				local delta = input.Position - dragStart
-				if delta.Magnitude > 4 then moved = true end
-				FloatingIcon.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+				if delta.Magnitude > 4 then
+					moved = true
+				end
+				FloatingIcon.Position = UDim2.new(
+					startPos.X.Scale, startPos.X.Offset + delta.X,
+					startPos.Y.Scale, startPos.Y.Offset + delta.Y
+				)
 			end
 		end)
+
 		FloatingButton.MouseButton1Click:Connect(function()
 			if not moved then
 				Window.Visible = true
@@ -448,6 +611,7 @@ local function buildWindowShell(opts)
 		FloatingIcon.Visible = true
 	end)
 
+	-- Close confirmation overlay
 	local ConfirmOverlay = Instance.new("Frame")
 	ConfirmOverlay.Size = UDim2.fromScale(1, 1)
 	ConfirmOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
@@ -455,6 +619,7 @@ local function buildWindowShell(opts)
 	ConfirmOverlay.Visible = false
 	ConfirmOverlay.ZIndex = 10
 	ConfirmOverlay.Parent = ScreenGui
+
 	local ConfirmCard = Instance.new("Frame")
 	ConfirmCard.AnchorPoint = Vector2.new(0.5, 0.5)
 	ConfirmCard.Position = UDim2.fromScale(0.5, 0.5)
@@ -463,26 +628,31 @@ local function buildWindowShell(opts)
 	ConfirmCard.BorderSizePixel = 0
 	ConfirmCard.ZIndex = 11
 	ConfirmCard.Parent = ConfirmOverlay
-	local cc = Instance.new("UICorner")
-	cc.CornerRadius = UDim.new(0, 10)
-	cc.Parent = ConfirmCard
-	local cs = Instance.new("UIStroke")
-	cs.Color = Color3.fromRGB(255, 255, 255)
-	cs.Transparency = 0.9
-	cs.Thickness = 1
-	cs.Parent = ConfirmCard
-	local cp = Instance.new("UIPadding")
-	cp.PaddingTop = UDim.new(0, 16)
-	cp.PaddingBottom = UDim.new(0, 16)
-	cp.PaddingLeft = UDim.new(0, 18)
-	cp.PaddingRight = UDim.new(0, 18)
-	cp.Parent = ConfirmCard
-	local cl = Instance.new("UIListLayout")
-	cl.FillDirection = Enum.FillDirection.Vertical
-	cl.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	cl.SortOrder = Enum.SortOrder.LayoutOrder
-	cl.Padding = UDim.new(0, 10)
-	cl.Parent = ConfirmCard
+
+	local ConfirmCorner = Instance.new("UICorner")
+	ConfirmCorner.CornerRadius = UDim.new(0, 10)
+	ConfirmCorner.Parent = ConfirmCard
+
+	local ConfirmStroke = Instance.new("UIStroke")
+	ConfirmStroke.Color = Color3.fromRGB(255, 255, 255)
+	ConfirmStroke.Transparency = 0.9
+	ConfirmStroke.Thickness = 1
+	ConfirmStroke.Parent = ConfirmCard
+
+	local ConfirmPadding = Instance.new("UIPadding")
+	ConfirmPadding.PaddingTop = UDim.new(0, 16)
+	ConfirmPadding.PaddingBottom = UDim.new(0, 16)
+	ConfirmPadding.PaddingLeft = UDim.new(0, 18)
+	ConfirmPadding.PaddingRight = UDim.new(0, 18)
+	ConfirmPadding.Parent = ConfirmCard
+
+	local ConfirmLayout = Instance.new("UIListLayout")
+	ConfirmLayout.FillDirection = Enum.FillDirection.Vertical
+	ConfirmLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	ConfirmLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	ConfirmLayout.Padding = UDim.new(0, 10)
+	ConfirmLayout.Parent = ConfirmCard
+
 	local ConfirmText = Instance.new("TextLabel")
 	ConfirmText.LayoutOrder = 1
 	ConfirmText.Size = UDim2.new(1, 0, 0, 36)
@@ -493,64 +663,84 @@ local function buildWindowShell(opts)
 	ConfirmText.TextColor3 = PALETTE.textPrimary
 	ConfirmText.TextWrapped = true
 	ConfirmText.Parent = ConfirmCard
+
 	local ConfirmButtonRow = Instance.new("Frame")
 	ConfirmButtonRow.LayoutOrder = 2
 	ConfirmButtonRow.Size = UDim2.new(1, 0, 0, 36)
 	ConfirmButtonRow.BackgroundTransparency = 1
 	ConfirmButtonRow.Parent = ConfirmCard
-	local crl = Instance.new("UIListLayout")
-	crl.FillDirection = Enum.FillDirection.Horizontal
-	crl.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	crl.SortOrder = Enum.SortOrder.LayoutOrder
-	crl.Padding = UDim.new(0, 8)
-	crl.Parent = ConfirmButtonRow
-	local function mkConfirmBtn(text, order, bg)
-		local b = Instance.new("TextButton")
-		b.LayoutOrder = order
-		b.Size = UDim2.new(0, 100, 1, 0)
-		b.BackgroundColor3 = bg
-		b.AutoButtonColor = false
-		b.Text = text
-		b.Font = Enum.Font.GothamSemibold
-		b.TextSize = 12
-		b.TextColor3 = PALETTE.textPrimary
-		b.Parent = ConfirmButtonRow
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 7)
-		c.Parent = b
-		return b
+
+	local ConfirmRowLayout = Instance.new("UIListLayout")
+	ConfirmRowLayout.FillDirection = Enum.FillDirection.Horizontal
+	ConfirmRowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	ConfirmRowLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	ConfirmRowLayout.Padding = UDim.new(0, 8)
+	ConfirmRowLayout.Parent = ConfirmButtonRow
+
+	local function createConfirmButton(text, order, bgColor)
+		local Btn = Instance.new("TextButton")
+		Btn.LayoutOrder = order
+		Btn.Size = UDim2.new(0, 100, 1, 0)
+		Btn.BackgroundColor3 = bgColor
+		Btn.AutoButtonColor = false
+		Btn.Text = text
+		Btn.Font = Enum.Font.GothamSemibold
+		Btn.TextSize = 12
+		Btn.TextColor3 = PALETTE.textPrimary
+		Btn.Parent = ConfirmButtonRow
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 7)
+		corner.Parent = Btn
+
+		return Btn
 	end
-	local CancelButton = mkConfirmBtn("CANCEL", 1, Color3.fromRGB(36, 36, 42))
-	local ConfirmCloseButton = mkConfirmBtn("CLOSE", 2, Color3.fromRGB(145, 42, 42))
-	CloseButton.MouseButton1Click:Connect(function() ConfirmOverlay.Visible = true end)
-	CancelButton.MouseButton1Click:Connect(function() ConfirmOverlay.Visible = false end)
+
+	local CancelButton = createConfirmButton("CANCEL", 1, Color3.fromRGB(36, 36, 42))
+	local ConfirmCloseButton = createConfirmButton("CLOSE", 2, Color3.fromRGB(145, 42, 42))
+
+	CloseButton.MouseButton1Click:Connect(function()
+		ConfirmOverlay.Visible = true
+	end)
+	CancelButton.MouseButton1Click:Connect(function()
+		ConfirmOverlay.Visible = false
+	end)
 	ConfirmCloseButton.MouseButton1Click:Connect(function()
 		ConfirmOverlay:Destroy()
 		FloatingIcon:Destroy()
 		Window:Destroy()
-		if onCloseConfirmed then onCloseConfirmed() end
+		if onCloseConfirmed then
+			onCloseConfirmed()
+		end
 	end)
 
 	return Window, Body, FloatingIcon
 end
 
--- ======================= KEY WINDOW =======================
-local KeyWindow, KeyBody = buildWindowShell({ name = "KeyWindow", title = CONFIG.STORE_NAME, width = 300, height = 372 })
+-- ======================= WINDOW 1: KEY SYSTEM =======================
+local KeyWindow, KeyBody = buildWindowShell({
+	name = "KeyWindow",
+	title = CONFIG.STORE_NAME,
+	width = 300,
+	height = 372,
+})
 
 local TabBar = Instance.new("Frame")
 TabBar.Size = UDim2.new(1, 0, 0, 32)
 TabBar.BackgroundTransparency = 1
 TabBar.Parent = KeyBody
-local tbp = Instance.new("UIPadding")
-tbp.PaddingLeft = UDim.new(0, 20)
-tbp.PaddingRight = UDim.new(0, 20)
-tbp.PaddingTop = UDim.new(0, 8)
-tbp.Parent = TabBar
-local tbl = Instance.new("UIListLayout")
-tbl.FillDirection = Enum.FillDirection.Horizontal
-tbl.SortOrder = Enum.SortOrder.LayoutOrder
-tbl.Padding = UDim.new(0, 6)
-tbl.Parent = TabBar
+
+local TabBarPadding = Instance.new("UIPadding")
+TabBarPadding.PaddingLeft = UDim.new(0, 20)
+TabBarPadding.PaddingRight = UDim.new(0, 20)
+TabBarPadding.PaddingTop = UDim.new(0, 8)
+TabBarPadding.Parent = TabBar
+
+local TabBarLayout = Instance.new("UIListLayout")
+TabBarLayout.FillDirection = Enum.FillDirection.Horizontal
+TabBarLayout.SortOrder = Enum.SortOrder.LayoutOrder
+TabBarLayout.Padding = UDim.new(0, 6)
+TabBarLayout.Parent = TabBar
 
 local function createTabButton(name, text, order)
 	local btn = Instance.new("TextButton")
@@ -564,17 +754,20 @@ local function createTabButton(name, text, order)
 	btn.TextSize = 11
 	btn.TextColor3 = PALETTE.textSecondary
 	btn.Parent = TabBar
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 7)
-	c.Parent = btn
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 7)
+	corner.Parent = btn
+
 	return btn
 end
+
 local KeyTabButton = createTabButton("KeyTabButton", "KEY", 1)
 local InfoTabButton = createTabButton("InfoTabButton", "INFO", 2)
 
-local function setActiveKeyTab(active)
+local function setActiveKeyTab(activeBtn)
 	for _, btn in ipairs({ KeyTabButton, InfoTabButton }) do
-		if btn == active then
+		if btn == activeBtn then
 			TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBgAlt }):Play()
 			btn.TextColor3 = PALETTE.textPrimary
 		else
@@ -584,36 +777,39 @@ local function setActiveKeyTab(active)
 	end
 end
 
-local KeyContent = Instance.new("Frame")
-KeyContent.Size = UDim2.new(1, 0, 1, -32)
-KeyContent.Position = UDim2.new(0, 0, 0, 32)
-KeyContent.BackgroundTransparency = 1
-KeyContent.Parent = KeyBody
+local KeyContentContainer = Instance.new("Frame")
+KeyContentContainer.Size = UDim2.new(1, 0, 1, -32)
+KeyContentContainer.Position = UDim2.new(0, 0, 0, 32)
+KeyContentContainer.BackgroundTransparency = 1
+KeyContentContainer.Parent = KeyBody
 
+-- KEY page
 local KeyPage = Instance.new("Frame")
 KeyPage.Size = UDim2.fromScale(1, 1)
 KeyPage.BackgroundTransparency = 1
 KeyPage.Visible = true
-KeyPage.Parent = KeyContent
-local kpp = Instance.new("UIPadding")
-kpp.PaddingTop = UDim.new(0, 12)
-kpp.PaddingBottom = UDim.new(0, 18)
-kpp.PaddingLeft = UDim.new(0, 22)
-kpp.PaddingRight = UDim.new(0, 22)
-kpp.Parent = KeyPage
-local kpl = Instance.new("UIListLayout")
-kpl.FillDirection = Enum.FillDirection.Vertical
-kpl.HorizontalAlignment = Enum.HorizontalAlignment.Center
-kpl.SortOrder = Enum.SortOrder.LayoutOrder
-kpl.Padding = UDim.new(0, 11)
-kpl.Parent = KeyPage
+KeyPage.Parent = KeyContentContainer
 
-local BMH = Instance.new("Frame")
-BMH.LayoutOrder = 1
-BMH.Size = UDim2.new(0, 48, 0, 48)
-BMH.BackgroundTransparency = 1
-BMH.Parent = KeyPage
-buildMark(BMH, 48)
+local KeyPagePadding = Instance.new("UIPadding")
+KeyPagePadding.PaddingTop = UDim.new(0, 12)
+KeyPagePadding.PaddingBottom = UDim.new(0, 18)
+KeyPagePadding.PaddingLeft = UDim.new(0, 22)
+KeyPagePadding.PaddingRight = UDim.new(0, 22)
+KeyPagePadding.Parent = KeyPage
+
+local KeyPageLayout = Instance.new("UIListLayout")
+KeyPageLayout.FillDirection = Enum.FillDirection.Vertical
+KeyPageLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+KeyPageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+KeyPageLayout.Padding = UDim.new(0, 11)
+KeyPageLayout.Parent = KeyPage
+
+local BigMarkHolder = Instance.new("Frame")
+BigMarkHolder.LayoutOrder = 1
+BigMarkHolder.Size = UDim2.new(0, 48, 0, 48)
+BigMarkHolder.BackgroundTransparency = 1
+BigMarkHolder.Parent = KeyPage
+buildMark(BigMarkHolder, 48)
 
 local Subtitle = Instance.new("TextLabel")
 Subtitle.LayoutOrder = 2
@@ -629,6 +825,7 @@ local ClockLabel = Instance.new("TextLabel")
 ClockLabel.LayoutOrder = 3
 ClockLabel.Size = UDim2.new(1, 0, 0, 30)
 ClockLabel.BackgroundTransparency = 1
+ClockLabel.Text = ""
 ClockLabel.Font = Enum.Font.GothamBlack
 ClockLabel.TextSize = 22
 ClockLabel.TextColor3 = PALETTE.textPrimary
@@ -639,6 +836,7 @@ local StatusLabel = Instance.new("TextLabel")
 StatusLabel.LayoutOrder = 4
 StatusLabel.Size = UDim2.new(1, 0, 0, 18)
 StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = ""
 StatusLabel.Font = Enum.Font.GothamMedium
 StatusLabel.TextSize = 12
 StatusLabel.TextColor3 = PALETTE.textSecondary
@@ -656,18 +854,22 @@ InputHolder.Size = UDim2.new(1, 0, 0, 38)
 InputHolder.BackgroundColor3 = PALETTE.inputBg
 InputHolder.BorderSizePixel = 0
 InputHolder.Parent = KeyPage
-local ic = Instance.new("UICorner")
-ic.CornerRadius = UDim.new(0, 8)
-ic.Parent = InputHolder
-local is_ = Instance.new("UIStroke")
-is_.Color = PALETTE.accent
-is_.Transparency = 0.87
-is_.Thickness = 1
-is_.Parent = InputHolder
+
+local InputCorner = Instance.new("UICorner")
+InputCorner.CornerRadius = UDim.new(0, 8)
+InputCorner.Parent = InputHolder
+
+local InputStroke = Instance.new("UIStroke")
+InputStroke.Color = PALETTE.accent
+InputStroke.Transparency = 0.87
+InputStroke.Thickness = 1
+InputStroke.Parent = InputHolder
+
 local KeyBox = Instance.new("TextBox")
 KeyBox.Size = UDim2.new(1, -20, 1, 0)
 KeyBox.Position = UDim2.new(0, 10, 0, 0)
 KeyBox.BackgroundTransparency = 1
+KeyBox.Text = ""
 KeyBox.PlaceholderText = "Enter key..."
 KeyBox.PlaceholderColor3 = Color3.fromRGB(105, 105, 115)
 KeyBox.Font = Enum.Font.Gotham
@@ -676,11 +878,12 @@ KeyBox.TextColor3 = PALETTE.textPrimary
 KeyBox.TextXAlignment = Enum.TextXAlignment.Left
 KeyBox.ClearTextOnFocus = false
 KeyBox.Parent = InputHolder
+
 KeyBox.Focused:Connect(function()
-	TweenService:Create(is_, TweenInfo.new(0.15), { Transparency = 0.3, Thickness = 1.5 }):Play()
+	TweenService:Create(InputStroke, TweenInfo.new(0.15), { Transparency = 0.3, Thickness = 1.5 }):Play()
 end)
 KeyBox.FocusLost:Connect(function()
-	TweenService:Create(is_, TweenInfo.new(0.15), { Transparency = 0.87, Thickness = 1 }):Play()
+	TweenService:Create(InputStroke, TweenInfo.new(0.15), { Transparency = 0.87, Thickness = 1 }):Play()
 end)
 
 local function createActionButton(text, order, bgColor, parentPage)
@@ -694,33 +897,56 @@ local function createActionButton(text, order, bgColor, parentPage)
 	Btn.TextSize = 13
 	Btn.TextColor3 = PALETTE.textPrimary
 	Btn.Parent = parentPage
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 8)
-	c.Parent = Btn
-	local hover = Color3.new(math.min(bgColor.R + 0.05, 1), math.min(bgColor.G + 0.05, 1), math.min(bgColor.B + 0.05, 1))
-	Btn.MouseEnter:Connect(function() TweenService:Create(Btn, TweenInfo.new(0.15), { BackgroundColor3 = hover }):Play() end)
-	Btn.MouseLeave:Connect(function() TweenService:Create(Btn, TweenInfo.new(0.15), { BackgroundColor3 = bgColor }):Play() end)
+
+	local Corner = Instance.new("UICorner")
+	Corner.CornerRadius = UDim.new(0, 8)
+	Corner.Parent = Btn
+
+	local baseColor = bgColor
+	local hoverColor = Color3.new(
+		math.min(baseColor.R + 0.05, 1),
+		math.min(baseColor.G + 0.05, 1),
+		math.min(baseColor.B + 0.05, 1)
+	)
+
+	Btn.MouseEnter:Connect(function()
+		TweenService:Create(Btn, TweenInfo.new(0.15), { BackgroundColor3 = hoverColor }):Play()
+	end)
+	Btn.MouseLeave:Connect(function()
+		TweenService:Create(Btn, TweenInfo.new(0.15), { BackgroundColor3 = baseColor }):Play()
+	end)
+	Btn.MouseButton1Down:Connect(function()
+		TweenService:Create(Btn, TweenInfo.new(0.08), { Size = UDim2.new(1, -6, 0, 36) }):Play()
+	end)
+	Btn.MouseButton1Up:Connect(function()
+		TweenService:Create(Btn, TweenInfo.new(0.08), { Size = UDim2.new(1, 0, 0, 38) }):Play()
+	end)
+
 	return Btn
 end
+
 local CheckKeyButton = createActionButton("CHECK KEY", 6, PALETTE.panelBgAlt, KeyPage)
 local GetKeyButton = createActionButton("GET KEY", 7, PALETTE.panelBg, KeyPage)
 
+-- INFO page
 local InfoPage = Instance.new("Frame")
 InfoPage.Size = UDim2.fromScale(1, 1)
 InfoPage.BackgroundTransparency = 1
 InfoPage.Visible = false
-InfoPage.Parent = KeyContent
-local ipp = Instance.new("UIPadding")
-ipp.PaddingTop = UDim.new(0, 12)
-ipp.PaddingBottom = UDim.new(0, 18)
-ipp.PaddingLeft = UDim.new(0, 22)
-ipp.PaddingRight = UDim.new(0, 22)
-ipp.Parent = InfoPage
-local ipl = Instance.new("UIListLayout")
-ipl.FillDirection = Enum.FillDirection.Vertical
-ipl.SortOrder = Enum.SortOrder.LayoutOrder
-ipl.Padding = UDim.new(0, 8)
-ipl.Parent = InfoPage
+InfoPage.Parent = KeyContentContainer
+
+local InfoPagePadding = Instance.new("UIPadding")
+InfoPagePadding.PaddingTop = UDim.new(0, 12)
+InfoPagePadding.PaddingBottom = UDim.new(0, 18)
+InfoPagePadding.PaddingLeft = UDim.new(0, 22)
+InfoPagePadding.PaddingRight = UDim.new(0, 22)
+InfoPagePadding.Parent = InfoPage
+
+local InfoPageLayout = Instance.new("UIListLayout")
+InfoPageLayout.FillDirection = Enum.FillDirection.Vertical
+InfoPageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+InfoPageLayout.Padding = UDim.new(0, 8)
+InfoPageLayout.Parent = InfoPage
 
 local function createInfoRow(order, label)
 	local row = Instance.new("Frame")
@@ -729,42 +955,49 @@ local function createInfoRow(order, label)
 	row.BackgroundColor3 = PALETTE.panelBg
 	row.BorderSizePixel = 0
 	row.Parent = InfoPage
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 7)
-	c.Parent = row
-	local p = Instance.new("UIPadding")
-	p.PaddingLeft = UDim.new(0, 12)
-	p.PaddingRight = UDim.new(0, 12)
-	p.Parent = row
-	local lt = Instance.new("TextLabel")
-	lt.AnchorPoint = Vector2.new(0, 0.5)
-	lt.Position = UDim2.new(0, 0, 0.5, 0)
-	lt.Size = UDim2.new(0, 90, 1, 0)
-	lt.BackgroundTransparency = 1
-	lt.Text = label
-	lt.Font = Enum.Font.Gotham
-	lt.TextSize = 11
-	lt.TextColor3 = PALETTE.textMuted
-	lt.TextXAlignment = Enum.TextXAlignment.Left
-	lt.Parent = row
-	local vt = Instance.new("TextLabel")
-	vt.AnchorPoint = Vector2.new(1, 0.5)
-	vt.Position = UDim2.new(1, 0, 0.5, 0)
-	vt.Size = UDim2.new(1, -100, 1, 0)
-	vt.BackgroundTransparency = 1
-	vt.Text = "-"
-	vt.Font = Enum.Font.GothamMedium
-	vt.TextSize = 11
-	vt.TextColor3 = PALETTE.textPrimary
-	vt.TextXAlignment = Enum.TextXAlignment.Right
-	vt.TextTruncate = Enum.TextTruncate.AtEnd
-	vt.Parent = row
-	return vt
+
+	local rowCorner = Instance.new("UICorner")
+	rowCorner.CornerRadius = UDim.new(0, 7)
+	rowCorner.Parent = row
+
+	local rowPadding = Instance.new("UIPadding")
+	rowPadding.PaddingLeft = UDim.new(0, 12)
+	rowPadding.PaddingRight = UDim.new(0, 12)
+	rowPadding.Parent = row
+
+	local labelText = Instance.new("TextLabel")
+	labelText.AnchorPoint = Vector2.new(0, 0.5)
+	labelText.Position = UDim2.new(0, 0, 0.5, 0)
+	labelText.Size = UDim2.new(0, 90, 1, 0)
+	labelText.BackgroundTransparency = 1
+	labelText.Text = label
+	labelText.Font = Enum.Font.Gotham
+	labelText.TextSize = 11
+	labelText.TextColor3 = PALETTE.textMuted
+	labelText.TextXAlignment = Enum.TextXAlignment.Left
+	labelText.Parent = row
+
+	local valueText = Instance.new("TextLabel")
+	valueText.AnchorPoint = Vector2.new(1, 0.5)
+	valueText.Position = UDim2.new(1, 0, 0.5, 0)
+	valueText.Size = UDim2.new(1, -100, 1, 0)
+	valueText.BackgroundTransparency = 1
+	valueText.Text = "-"
+	valueText.Font = Enum.Font.GothamMedium
+	valueText.TextSize = 11
+	valueText.TextColor3 = PALETTE.textPrimary
+	valueText.TextXAlignment = Enum.TextXAlignment.Right
+	valueText.TextTruncate = Enum.TextTruncate.AtEnd
+	valueText.Parent = row
+
+	return valueText
 end
+
 local ExpiryValue = createInfoRow(1, "Key expiry")
 local ExecutorValue = createInfoRow(2, "Executor")
 local UserValue = createInfoRow(3, "Username")
 local PlatformValue = createInfoRow(4, "Platform")
+
 ExecutorValue.Text = getExecutorName()
 UserValue.Text = getUsername()
 PlatformValue.Text = getPlatformLabel()
@@ -782,10 +1015,14 @@ InfoTabButton.MouseButton1Click:Connect(function()
 end)
 setActiveKeyTab(KeyTabButton)
 
+-- Countdown + auto-kick
 local activeExpiryUnix = nil
 local hasKicked = false
+
 local function formatClock(totalSeconds)
-	if totalSeconds < 0 then totalSeconds = 0 end
+	if totalSeconds < 0 then
+		totalSeconds = 0
+	end
 	local hours = math.floor(totalSeconds / 3600)
 	local minutes = math.floor((totalSeconds % 3600) / 60)
 	local seconds = totalSeconds % 60
@@ -804,6 +1041,7 @@ task.spawn(function()
 			ClockLabel.Visible = true
 			ClockLabel.Text = clockText
 			ClockLabel.TextColor3 = secondsLeft <= 0 and PALETTE.danger or PALETTE.textPrimary
+
 			if secondsLeft <= 0 and not hasKicked then
 				hasKicked = true
 				LocalPlayer:Kick("KEY EXPIRED BUY AT DISCORD🥰")
@@ -813,490 +1051,122 @@ task.spawn(function()
 	end
 end)
 
--- ======================= SWAT SIMULATOR: state + helpers =======================
-local SwatSim = {
-	aimbot = false,
-	aimbotTargets = { Head = true, Body = true },
-	aimbotRange = 800,
-	aimbotAlwaysOn = true,
-	esp = false,
-	speed = false,
-	godmode = false,
-	autoLaptop = false,
-	autoCash = false,
-	instantInteract = false,
-	fly = false,
-	speedValue = 40,
-	rmbHeld = false,
-	connections = {},
-	espObjects = {},
-	autoTimer = 0,
-	instantConn = nil,
-}
-
-local function swatGetEnemyCharacters()
-	local out = {}
-	local myTeam = LocalPlayer.Team
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LocalPlayer and p.Character then
-			if myTeam == nil or p.Team ~= myTeam then
-				table.insert(out, p.Character)
-			end
-		end
-	end
-	return out
-end
-
-local function swatGetLocalRoot()
-	local char = LocalPlayer.Character
-	return char and char:FindFirstChild("HumanoidRootPart")
-end
-
-local function swatDisconnectAll()
-	for _, conn in ipairs(SwatSim.connections) do
-		pcall(function() conn:Disconnect() end)
-	end
-	table.clear(SwatSim.connections)
-	pcall(function() RunService:UnbindFromRenderStep("swatAimbot") end)
-end
-
-local function swatClearEsp()
-	for _, obj in ipairs(SwatSim.espObjects) do
-		pcall(function() if obj.box then obj.box:Remove() end end)
-		pcall(function() if obj.label then obj.label:Remove() end end)
-	end
-	table.clear(SwatSim.espObjects)
-end
-
-local function swatCreateEspObjects()
-	if not Drawing then return end
-	for _, char in ipairs(swatGetEnemyCharacters()) do
-		local box = Drawing.new("Square")
-		box.Visible = false
-		box.Thickness = 1
-		box.Filled = false
-		box.Color = Color3.fromRGB(215, 95, 95)
-		box.Transparency = 1
-		local label = Drawing.new("Text")
-		label.Visible = false
-		label.Center = true
-		label.Outline = true
-		label.Size = 13
-		label.Color = Color3.fromRGB(230, 230, 236)
-		table.insert(SwatSim.espObjects, { char = char, box = box, label = label })
-	end
-end
-
-local function swatUpdateEsp()
-	if not Drawing then return end
-	local cam = workspace.CurrentCamera
-	if not cam then return end
-	for _, obj in ipairs(SwatSim.espObjects) do
-		local char = obj.char
-		local head = char and char.Parent and char:FindFirstChild("Head")
-		local root = char and char.Parent and char:FindFirstChild("HumanoidRootPart")
-		local hum = char and char.Parent and char:FindFirstChildOfClass("Humanoid")
-		if head and root and hum and hum.Health > 0 then
-			local pos, onScreen = cam:WorldToViewportPoint(root.Position)
-			local headPos, headOn = cam:WorldToViewportPoint(head.Position)
-			if onScreen and headOn then
-				local height = math.abs(headPos.Y - pos.Y) * 2.6
-				local width = height * 0.55
-				obj.box.Size = Vector2.new(width, height)
-				obj.box.Position = Vector2.new(pos.X - width / 2, headPos.Y)
-				obj.box.Visible = true
-				obj.label.Text = hum.DisplayName
-				obj.label.Position = Vector2.new(pos.X, headPos.Y - 16)
-				obj.label.Visible = true
-			else
-				obj.box.Visible = false
-				obj.label.Visible = false
-			end
-		else
-			obj.box.Visible = false
-			obj.label.Visible = false
-		end
-	end
-end
-
-local function swatFindNearestEnemy()
-	local root = swatGetLocalRoot()
-	if not root then return nil end
-	local best, bestDist = nil, SwatSim.aimbotRange
-	for _, char in ipairs(swatGetEnemyCharacters()) do
-		local r = char:FindFirstChild("HumanoidRootPart")
-		local hum = char:FindFirstChildOfClass("Humanoid")
-		if r and hum and hum.Health > 0 then
-			local d = (r.Position - root.Position).Magnitude
-			if d < bestDist then
-				bestDist = d
-				best = char
-			end
-		end
-	end
-	return best
-end
-
-local function swatGetTargetPart(char)
-	local cam = workspace.CurrentCamera
-	if not cam then return nil end
-	local head = char:FindFirstChild("Head")
-	local body = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-	local center = cam.ViewportSize / 2
-	local best, bestDist = nil, math.huge
-	if SwatSim.aimbotTargets.Head and head then
-		local sp = cam:WorldToViewportPoint(head.Position)
-		local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-		if d < bestDist then bestDist = d; best = head end
-	end
-	if SwatSim.aimbotTargets.Body and body then
-		local sp = cam:WorldToViewportPoint(body.Position)
-		local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-		if d < bestDist then bestDist = d; best = body end
-	end
-	return best or head or body
-end
-
-local function swatAimAt(target)
-	local part = swatGetTargetPart(target)
-	if not part then return end
-	local cam = workspace.CurrentCamera
-	if not cam then return end
-	cam.CFrame = CFrame.lookAt(cam.CFrame.Position, part.Position)
-end
-
-local function swatPickupAllMatching()
-	if not (SwatSim.autoLaptop or SwatSim.autoCash) then return end
-	local root = swatGetLocalRoot()
-	if not root then return end
-
-	local function nameMatch(full)
-		full = full:lower()
-		if SwatSim.autoLaptop and full:find("laptop") then return true end
-		if SwatSim.autoCash and (full:find("cash") or full:find("money") or full:find("dollar") or full:find("bill")) then return true end
-		return false
-	end
-
-	local function fullName(inst)
-		local n = inst and inst.Name or ""
-		if inst and inst.Parent then n = n .. " " .. inst.Parent.Name end
-		return n
-	end
-
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ProximityPrompt") and d.Enabled then
-			if nameMatch(fullName(d.Parent or d)) then
-				pcall(function()
-					d.MaxActivationDistance = math.huge
-					d.HoldDuration = 0
-					d:InputHoldBegin()
-					d:InputHoldEnd()
-				end)
-			end
-		elseif d:IsA("BasePart") and d.CanTouch and firetouchinterest then
-			if nameMatch(fullName(d)) and not d:FindFirstChildWhichIsA("ProximityPrompt") then
-				pcall(function()
-					firetouchinterest(root, d, 0)
-					firetouchinterest(root, d, 1)
-				end)
-			end
-		end
-	end
-end
-
-local function swatEnableInstantInteract()
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ProximityPrompt") then
-			d.HoldDuration = 0
-			d.MaxActivationDistance = 100
-		end
-	end
-	if not SwatSim.instantConn then
-		SwatSim.instantConn = workspace.DescendantAdded:Connect(function(d)
-			if SwatSim.instantInteract and d:IsA("ProximityPrompt") then
-				d.HoldDuration = 0
-				d.MaxActivationDistance = 100
-			end
-		end)
-	end
-end
-
-local function swatStartLoop()
-	if #SwatSim.connections > 0 then return end
-	local ib = UserInputService.InputBegan:Connect(function(input, gp)
-		if gp then return end
-		if input.UserInputType == Enum.UserInputType.MouseButton2 then SwatSim.rmbHeld = true end
-	end)
-	table.insert(SwatSim.connections, ib)
-	local ie = UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton2 then SwatSim.rmbHeld = false end
-	end)
-	table.insert(SwatSim.connections, ie)
-
-	RunService:BindToRenderStep("swatAimbot", Enum.RenderPriority.Camera.Value + 1, function()
-		if SwatSim.aimbot and (SwatSim.aimbotAlwaysOn or SwatSim.rmbHeld) then
-			local target = swatFindNearestEnemy()
-			if target then swatAimAt(target) end
-		end
-	end)
-
-	local rs = RunService.RenderStepped:Connect(function()
-		if SwatSim.esp then swatUpdateEsp() end
-	end)
-	table.insert(SwatSim.connections, rs)
-
-	local hb = RunService.Heartbeat:Connect(function(dt)
-		local char = LocalPlayer.Character
-		if char then
-			local hum = char:FindFirstChildOfClass("Humanoid")
-			if hum then
-				if SwatSim.speed then hum.WalkSpeed = SwatSim.speedValue end
-				if SwatSim.godmode then
-					if hum.MaxHealth < 1e6 then hum.MaxHealth = 1e6 end
-					if hum.Health < hum.MaxHealth then hum.Health = hum.MaxHealth end
-					if not char:FindFirstChildOfClass("ForceField") then
-						local ff = Instance.new("ForceField")
-						ff.Visible = false
-						ff.Parent = char
-					end
-				end
-			end
-			local root = char:FindFirstChild("HumanoidRootPart")
-			if root and SwatSim.fly then
-				root.Velocity = Vector3.new(root.Velocity.X * 0.5, 50, root.Velocity.Z * 0.5)
-			end
-		end
-		SwatSim.autoTimer = SwatSim.autoTimer + dt
-		if SwatSim.autoTimer > 0.6 then
-			SwatSim.autoTimer = 0
-			swatPickupAllMatching()
-		end
-	end)
-	table.insert(SwatSim.connections, hb)
-end
-
-local function swatOnToggle(feature, enabled)
-	SwatSim[feature] = enabled
-	if feature == "esp" then
-		if enabled then
-			if #SwatSim.espObjects == 0 then swatCreateEspObjects() end
-		else
-			swatClearEsp()
-		end
-	elseif feature == "instantInteract" then
-		if enabled then swatEnableInstantInteract() end
-	elseif feature == "godmode" and not enabled then
-		local char = LocalPlayer.Character
-		if char then
-			local ff = char:FindFirstChildOfClass("ForceField")
-			if ff then ff:Destroy() end
-		end
-	end
-	local anyOn = SwatSim.aimbot or SwatSim.esp or SwatSim.speed or SwatSim.godmode
-		or SwatSim.autoLaptop or SwatSim.autoCash or SwatSim.fly
-	if anyOn then swatStartLoop() else swatDisconnectAll() end
-end
-
-local function buildSwatSimulatorWindow()
-	local SwatWindow, SwatBody = buildWindowShell({
-		name = "SwatSimulatorWindow",
+-- ======================= WINDOW 2: GAME CHOOSER =======================
+local function buildChooserWindow()
+	local ChooserWindow, ChooserBody = buildWindowShell({
+		name = "ChooserWindow",
 		title = CONFIG.STORE_NAME,
-		width = 340,
-		height = 340,
-		accentTitle = false,
-		onCloseConfirmed = function()
-			SwatSim.aimbot = false
-			SwatSim.esp = false
-			SwatSim.speed = false
-			SwatSim.godmode = false
-			SwatSim.autoLaptop = false
-			SwatSim.autoCash = false
-			SwatSim.instantInteract = false
-			SwatSim.fly = false
-			swatDisconnectAll()
-			swatClearEsp()
-			if SwatSim.instantConn then
-				SwatSim.instantConn:Disconnect()
-				SwatSim.instantConn = nil
-			end
-		end,
+		width = 300,
+		height = 260,
 	})
 
-	local BodyPad = Instance.new("UIPadding")
-	BodyPad.PaddingTop = UDim.new(0, 10)
-	BodyPad.PaddingBottom = UDim.new(0, 12)
-	BodyPad.PaddingLeft = UDim.new(0, 14)
-	BodyPad.PaddingRight = UDim.new(0, 14)
-	BodyPad.Parent = SwatBody
+	local Padding = Instance.new("UIPadding")
+	Padding.PaddingTop = UDim.new(0, 16)
+	Padding.PaddingBottom = UDim.new(0, 18)
+	Padding.PaddingLeft = UDim.new(0, 22)
+	Padding.PaddingRight = UDim.new(0, 22)
+	Padding.Parent = ChooserBody
 
-	local OuterList = Instance.new("UIListLayout")
-	OuterList.FillDirection = Enum.FillDirection.Vertical
-	OuterList.SortOrder = Enum.SortOrder.LayoutOrder
-	OuterList.Padding = UDim.new(0, 8)
-	OuterList.Parent = SwatBody
+	local Layout = Instance.new("UIListLayout")
+	Layout.FillDirection = Enum.FillDirection.Vertical
+	Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	Layout.SortOrder = Enum.SortOrder.LayoutOrder
+	Layout.Padding = UDim.new(0, 10)
+	Layout.Parent = ChooserBody
 
-	local Header = Instance.new("TextLabel")
-	Header.LayoutOrder = 1
-	Header.Size = UDim2.new(1, 0, 0, 16)
-	Header.BackgroundTransparency = 1
-	Header.Text = "SWAT SIMULATOR"
-	Header.Font = Enum.Font.GothamBold
-	Header.TextSize = 12
-	Header.TextColor3 = PALETTE.textPrimary
-	Header.Parent = SwatBody
+	local ChooseTitle = Instance.new("TextLabel")
+	ChooseTitle.LayoutOrder = 1
+	ChooseTitle.Size = UDim2.new(1, 0, 0, 20)
+	ChooseTitle.BackgroundTransparency = 1
+	ChooseTitle.Text = "CHOOSE YOUR SCRIPT"
+	ChooseTitle.Font = Enum.Font.GothamBold
+	ChooseTitle.TextSize = 14
+	ChooseTitle.TextColor3 = PALETTE.textPrimary
+	ChooseTitle.Parent = ChooserBody
 
-	local TargetRow = Instance.new("Frame")
-	TargetRow.LayoutOrder = 2
-	TargetRow.Size = UDim2.new(1, 0, 0, 34)
-	TargetRow.BackgroundColor3 = PALETTE.panelBg
-	TargetRow.BorderSizePixel = 0
-	TargetRow.Parent = SwatBody
-	local trc = Instance.new("UICorner")
-	trc.CornerRadius = UDim.new(0, 8)
-	trc.Parent = TargetRow
-	local trp = Instance.new("UIPadding")
-	trp.PaddingLeft = UDim.new(0, 12)
-	trp.PaddingRight = UDim.new(0, 12)
-	trp.Parent = TargetRow
-	local trl = Instance.new("UIListLayout")
-	trl.FillDirection = Enum.FillDirection.Horizontal
-	trl.SortOrder = Enum.SortOrder.LayoutOrder
-	trl.VerticalAlignment = Enum.VerticalAlignment.Center
-	trl.Padding = UDim.new(0, 6)
-	trl.Parent = TargetRow
+	local ChooseSubtitle = Instance.new("TextLabel")
+	ChooseSubtitle.LayoutOrder = 2
+	ChooseSubtitle.Size = UDim2.new(1, 0, 0, 16)
+	ChooseSubtitle.BackgroundTransparency = 1
+	ChooseSubtitle.Text = "1 script available"
+	ChooseSubtitle.Font = Enum.Font.Gotham
+	ChooseSubtitle.TextSize = 11
+	ChooseSubtitle.TextColor3 = PALETTE.textMuted
+	ChooseSubtitle.Parent = ChooserBody
 
-	local TLabel = Instance.new("TextLabel")
-	TLabel.LayoutOrder = 1
-	TLabel.Size = UDim2.new(0, 48, 1, 0)
-	TLabel.BackgroundTransparency = 1
-	TLabel.Text = "TARGET"
-	TLabel.Font = Enum.Font.GothamSemibold
-	TLabel.TextSize = 10
-	TLabel.TextColor3 = PALETTE.textSecondary
-	TLabel.TextXAlignment = Enum.TextXAlignment.Left
-	TLabel.Parent = TargetRow
+	local FpsBoostCard = Instance.new("TextButton")
+	FpsBoostCard.LayoutOrder = 3
+	FpsBoostCard.Size = UDim2.new(1, 0, 0, 70)
+	FpsBoostCard.BackgroundColor3 = PALETTE.panelBg
+	FpsBoostCard.AutoButtonColor = false
+	FpsBoostCard.Text = ""
+	FpsBoostCard.Parent = ChooserBody
 
-	local function makeChip(order, text, key)
-		local chip = Instance.new("TextButton")
-		chip.LayoutOrder = order
-		chip.Size = UDim2.new(0, 46, 0, 22)
-		chip.AutoButtonColor = false
-		chip.Text = text
-		chip.Font = Enum.Font.GothamSemibold
-		chip.TextSize = 10
-		chip.Parent = TargetRow
-		local cc = Instance.new("UICorner")
-		cc.CornerRadius = UDim.new(0, 6)
-		cc.Parent = chip
+	local cardCorner = Instance.new("UICorner")
+	cardCorner.CornerRadius = UDim.new(0, 10)
+	cardCorner.Parent = FpsBoostCard
 
-		local function refresh()
-			local on = SwatSim.aimbotTargets[key]
-			chip.BackgroundColor3 = on and PALETTE.accent or Color3.fromRGB(45, 45, 51)
-			chip.TextColor3 = on and Color3.fromRGB(20, 20, 24) or PALETTE.textSecondary
-		end
-		refresh()
+	local cardStroke = Instance.new("UIStroke")
+	cardStroke.Color = PALETTE.accent
+	cardStroke.Transparency = 0.75
+	cardStroke.Thickness = 1
+	cardStroke.Parent = FpsBoostCard
 
-		chip.MouseButton1Click:Connect(function()
-			SwatSim.aimbotTargets[key] = not SwatSim.aimbotTargets[key]
-			if not SwatSim.aimbotTargets.Head and not SwatSim.aimbotTargets.Body then
-				SwatSim.aimbotTargets[key] = true
-			end
-			refresh()
-		end)
-		return chip
-	end
+	local cardPadding = Instance.new("UIPadding")
+	cardPadding.PaddingLeft = UDim.new(0, 14)
+	cardPadding.PaddingRight = UDim.new(0, 14)
+	cardPadding.Parent = FpsBoostCard
 
-	makeChip(2, "HEAD", "Head")
-	makeChip(3, "BODY", "Body")
+	local accentDot = Instance.new("Frame")
+	accentDot.AnchorPoint = Vector2.new(0, 0.5)
+	accentDot.Position = UDim2.new(0, 0, 0.5, 0)
+	accentDot.Size = UDim2.new(0, 6, 0, 6)
+	accentDot.BackgroundColor3 = PALETTE.accent
+	accentDot.BorderSizePixel = 0
+	accentDot.Parent = FpsBoostCard
 
-	local GridHolder = Instance.new("Frame")
-	GridHolder.LayoutOrder = 3
-	GridHolder.Size = UDim2.new(1, 0, 0, 160)
-	GridHolder.BackgroundTransparency = 1
-	GridHolder.Parent = SwatBody
+	local accentDotCorner = Instance.new("UICorner")
+	accentDotCorner.CornerRadius = UDim.new(1, 0)
+	accentDotCorner.Parent = accentDot
 
-	local Grid = Instance.new("UIGridLayout")
-	Grid.CellSize = UDim2.new(0.5, -4, 0, 34)
-	Grid.CellPadding = UDim2.new(0, 8, 0, 8)
-	Grid.SortOrder = Enum.SortOrder.LayoutOrder
-	Grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	Grid.Parent = GridHolder
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Position = UDim2.new(0, 16, 0, 12)
+	titleLabel.Size = UDim2.new(1, -16, 0, 18)
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Text = "FPS BOOST"
+	titleLabel.Font = Enum.Font.GothamSemibold
+	titleLabel.TextSize = 13
+	titleLabel.TextColor3 = PALETTE.textPrimary
+	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.Parent = FpsBoostCard
 
-	local function makeSwitchCell(order, feature, labelText)
-		local cell = Instance.new("Frame")
-		cell.LayoutOrder = order
-		cell.BackgroundColor3 = PALETTE.panelBg
-		cell.BorderSizePixel = 0
-		cell.Parent = GridHolder
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 8)
-		c.Parent = cell
-		local p = Instance.new("UIPadding")
-		p.PaddingLeft = UDim.new(0, 10)
-		p.PaddingRight = UDim.new(0, 8)
-		p.Parent = cell
+	local descLabel = Instance.new("TextLabel")
+	descLabel.Position = UDim2.new(0, 16, 0, 34)
+	descLabel.Size = UDim2.new(1, -16, 0, 18)
+	descLabel.BackgroundTransparency = 1
+	descLabel.Text = "Maximize your FPS, one toggle"
+	descLabel.Font = Enum.Font.Gotham
+	descLabel.TextSize = 11
+	descLabel.TextColor3 = PALETTE.textSecondary
+	descLabel.TextXAlignment = Enum.TextXAlignment.Left
+	descLabel.Parent = FpsBoostCard
 
-		local lbl = Instance.new("TextLabel")
-		lbl.AnchorPoint = Vector2.new(0, 0.5)
-		lbl.Position = UDim2.new(0, 0, 0.5, 0)
-		lbl.Size = UDim2.new(1, -46, 1, 0)
-		lbl.BackgroundTransparency = 1
-		lbl.Text = labelText
-		lbl.Font = Enum.Font.GothamSemibold
-		lbl.TextSize = 10
-		lbl.TextColor3 = PALETTE.textSecondary
-		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.Parent = cell
+	FpsBoostCard.MouseEnter:Connect(function()
+		TweenService:Create(FpsBoostCard, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBgAlt }):Play()
+	end)
+	FpsBoostCard.MouseLeave:Connect(function()
+		TweenService:Create(FpsBoostCard, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBg }):Play()
+	end)
 
-		local track = Instance.new("TextButton")
-		track.AnchorPoint = Vector2.new(1, 0.5)
-		track.Position = UDim2.new(1, 0, 0.5, 0)
-		track.Size = UDim2.new(0, 38, 0, 20)
-		track.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
-		track.AutoButtonColor = false
-		track.Text = ""
-		track.Parent = cell
-		local tc = Instance.new("UICorner")
-		tc.CornerRadius = UDim.new(1, 0)
-		tc.Parent = track
-
-		local knob = Instance.new("Frame")
-		knob.AnchorPoint = Vector2.new(0, 0.5)
-		knob.Position = UDim2.new(0, 3, 0.5, 0)
-		knob.Size = UDim2.new(0, 14, 0, 14)
-		knob.BackgroundColor3 = PALETTE.textPrimary
-		knob.BorderSizePixel = 0
-		knob.Parent = track
-		local kc = Instance.new("UICorner")
-		kc.CornerRadius = UDim.new(1, 0)
-		kc.Parent = knob
-
-		local isOn = false
-		track.MouseButton1Click:Connect(function()
-			isOn = not isOn
-			TweenService:Create(track, TweenInfo.new(0.12), {
-				BackgroundColor3 = isOn and PALETTE.accent or Color3.fromRGB(45, 45, 51)
-			}):Play()
-			TweenService:Create(knob, TweenInfo.new(0.12), {
-				Position = isOn and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-			}):Play()
-			lbl.TextColor3 = isOn and PALETTE.textPrimary or PALETTE.textSecondary
-			local ok, err = pcall(swatOnToggle, feature, isOn)
-			if not ok then warn("[LuckyStore] SWAT " .. feature .. ": " .. tostring(err)) end
-		end)
-	end
-
-	makeSwitchCell(1, "aimbot", "AIMBOT")
-	makeSwitchCell(2, "esp", "ESP")
-	makeSwitchCell(3, "speed", "SPEED")
-	makeSwitchCell(4, "godmode", "GOD")
-	makeSwitchCell(5, "autoLaptop", "LAPTOP")
-	makeSwitchCell(6, "autoCash", "CASH")
-	makeSwitchCell(7, "instantInteract", "INSTANT")
-	makeSwitchCell(8, "fly", "FLY")
+	FpsBoostCard.MouseButton1Click:Connect(function()
+		ChooserWindow:Destroy()
+		buildFpsBoostWindow()
+	end)
 end
 
--- ======================= FPS BOOST =======================
+-- ======================= WINDOW 3: FPS BOOST (single toggle) =======================
+-- Save/restore-based optimizer: every property it changes is recorded first, so
+-- turning the toggle off restores the scene exactly instead of guessing defaults.
 local savedProperties = {}
 local savedQualityBefore = nil
 local fpsBoostEnabled = false
@@ -1304,13 +1174,19 @@ local workspaceAddedConn = nil
 local lightingAddedConn = nil
 
 local function saveAndSet(instance, property, value)
-	local ok, original = pcall(function() return instance[property] end)
-	if not ok then return end
+	local ok, original = pcall(function()
+		return instance[property]
+	end)
+	if not ok then
+		return
+	end
 	savedProperties[instance] = savedProperties[instance] or {}
 	if savedProperties[instance][property] == nil then
 		savedProperties[instance][property] = original
 	end
-	pcall(function() instance[property] = value end)
+	pcall(function()
+		instance[property] = value
+	end)
 end
 
 local function optimizeInstance(instance)
@@ -1321,7 +1197,9 @@ local function optimizeInstance(instance)
 		saveAndSet(instance, "Enabled", false)
 	elseif instance:IsA("BasePart") then
 		saveAndSet(instance, "CastShadow", false)
-		if instance:IsA("MeshPart") then saveAndSet(instance, "TextureID", "") end
+		if instance:IsA("MeshPart") then
+			saveAndSet(instance, "TextureID", "")
+		end
 	elseif instance:IsA("Decal") or instance:IsA("Texture") then
 		saveAndSet(instance, "Transparency", 1)
 	elseif instance:IsA("SurfaceAppearance") then
@@ -1334,69 +1212,116 @@ end
 
 local function applyMaxFpsBoost(enable)
 	fpsBoostEnabled = enable
+
 	if enable then
 		saveAndSet(Lighting, "GlobalShadows", false)
 		saveAndSet(Lighting, "FogEnd", 100000)
 		if Workspace:FindFirstChild("Terrain") then
 			saveAndSet(Workspace.Terrain, "Decoration", false)
 		end
-		for _, inst in ipairs(Workspace:GetDescendants()) do optimizeInstance(inst) end
-		for _, inst in ipairs(Lighting:GetDescendants()) do optimizeInstance(inst) end
+
+		for _, instance in ipairs(Workspace:GetDescendants()) do
+			optimizeInstance(instance)
+		end
+		for _, instance in ipairs(Lighting:GetDescendants()) do
+			optimizeInstance(instance)
+		end
+
 		pcall(function()
-			local s = UserSettings():GetService("UserGameSettings")
-			savedQualityBefore = s.SavedQualityLevel
-			s.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
+			local settings_ = UserSettings():GetService("UserGameSettings")
+			savedQualityBefore = settings_.SavedQualityLevel
+			settings_.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
 		end)
-		if setfpscap then pcall(setfpscap, 0) end
+
+		if setfpscap then
+			pcall(setfpscap, 0)
+		end
+
+		-- Catch anything streamed/spawned in after the toggle was switched on.
 		if not workspaceAddedConn then
-			workspaceAddedConn = Workspace.DescendantAdded:Connect(function(inst)
-				if fpsBoostEnabled then optimizeInstance(inst) end
+			workspaceAddedConn = Workspace.DescendantAdded:Connect(function(instance)
+				if fpsBoostEnabled then
+					optimizeInstance(instance)
+				end
 			end)
 		end
 		if not lightingAddedConn then
-			lightingAddedConn = Lighting.DescendantAdded:Connect(function(inst)
-				if fpsBoostEnabled then optimizeInstance(inst) end
+			lightingAddedConn = Lighting.DescendantAdded:Connect(function(instance)
+				if fpsBoostEnabled then
+					optimizeInstance(instance)
+				end
 			end)
 		end
 	else
 		for instance, properties in pairs(savedProperties) do
 			if instance and instance.Parent then
 				for property, original in pairs(properties) do
-					pcall(function() instance[property] = original end)
+					pcall(function()
+						instance[property] = original
+					end)
 				end
 			end
 		end
 		table.clear(savedProperties)
+
 		pcall(function()
-			local s = UserSettings():GetService("UserGameSettings")
-			s.SavedQualityLevel = savedQualityBefore or Enum.SavedQualitySetting.Automatic
+			local settings_ = UserSettings():GetService("UserGameSettings")
+			settings_.SavedQualityLevel = savedQualityBefore or Enum.SavedQualitySetting.Automatic
 		end)
-		if setfpscap then pcall(setfpscap, 60) end
-		if workspaceAddedConn then workspaceAddedConn:Disconnect(); workspaceAddedConn = nil end
-		if lightingAddedConn then lightingAddedConn:Disconnect(); lightingAddedConn = nil end
+
+		if setfpscap then
+			pcall(setfpscap, 60)
+		end
+
+		if workspaceAddedConn then
+			workspaceAddedConn:Disconnect()
+			workspaceAddedConn = nil
+		end
+		if lightingAddedConn then
+			lightingAddedConn:Disconnect()
+			lightingAddedConn = nil
+		end
 	end
 end
 
-local function buildFpsBoostWindow()
+function buildFpsBoostWindow()
+	local stopFpsCounterRef, fpsCounterBoxRef -- filled in below, used by the close handler
+
 	local FpsWindow, FpsBody = buildWindowShell({
 		name = "FpsBoostWindow",
 		title = CONFIG.STORE_NAME,
 		width = 300,
 		height = 280,
 		accentTitle = false,
+		onCloseConfirmed = function()
+			-- Closing the window must not leave the boost's property overrides,
+			-- its live DescendantAdded connections, or the FPS counter running forever.
+			if fpsBoostEnabled then
+				pcall(applyMaxFpsBoost, false)
+			end
+			if stopFpsCounterRef then
+				stopFpsCounterRef()
+			end
+			if fpsCounterBoxRef then
+				fpsCounterBoxRef:Destroy()
+			end
+		end,
 	})
+
 	local Padding = Instance.new("UIPadding")
 	Padding.PaddingTop = UDim.new(0, 18)
 	Padding.PaddingBottom = UDim.new(0, 18)
 	Padding.PaddingLeft = UDim.new(0, 22)
 	Padding.PaddingRight = UDim.new(0, 22)
 	Padding.Parent = FpsBody
+
 	local Layout = Instance.new("UIListLayout")
 	Layout.FillDirection = Enum.FillDirection.Vertical
 	Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	Layout.SortOrder = Enum.SortOrder.LayoutOrder
 	Layout.Padding = UDim.new(0, 14)
 	Layout.Parent = FpsBody
+
 	local FeatureTitle = Instance.new("TextLabel")
 	FeatureTitle.LayoutOrder = 1
 	FeatureTitle.Size = UDim2.new(1, 0, 0, 18)
@@ -1407,56 +1332,59 @@ local function buildFpsBoostWindow()
 	FeatureTitle.TextColor3 = PALETTE.textPrimary
 	FeatureTitle.Parent = FpsBody
 
-	local function makeRow(order, initialText)
-		local row = Instance.new("Frame")
-		row.LayoutOrder = order
-		row.Size = UDim2.new(1, 0, 0, 56)
-		row.BackgroundColor3 = PALETTE.panelBg
-		row.BorderSizePixel = 0
-		row.Parent = FpsBody
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 10)
-		c.Parent = row
-		local p = Instance.new("UIPadding")
-		p.PaddingLeft = UDim.new(0, 16)
-		p.PaddingRight = UDim.new(0, 16)
-		p.Parent = row
-		local lbl = Instance.new("TextLabel")
-		lbl.AnchorPoint = Vector2.new(0, 0.5)
-		lbl.Position = UDim2.new(0, 0, 0.5, 0)
-		lbl.Size = UDim2.new(1, -70, 1, 0)
-		lbl.BackgroundTransparency = 1
-		lbl.Text = initialText
-		lbl.Font = Enum.Font.GothamSemibold
-		lbl.TextSize = 13
-		lbl.TextColor3 = PALETTE.textSecondary
-		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.Parent = row
-		local track = Instance.new("TextButton")
-		track.AnchorPoint = Vector2.new(1, 0.5)
-		track.Position = UDim2.new(1, 0, 0.5, 0)
-		track.Size = UDim2.new(0, 50, 0, 28)
-		track.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
-		track.AutoButtonColor = false
-		track.Text = ""
-		track.Parent = row
-		local tc = Instance.new("UICorner")
-		tc.CornerRadius = UDim.new(1, 0)
-		tc.Parent = track
-		local knob = Instance.new("Frame")
-		knob.AnchorPoint = Vector2.new(0, 0.5)
-		knob.Position = UDim2.new(0, 3, 0.5, 0)
-		knob.Size = UDim2.new(0, 22, 0, 22)
-		knob.BackgroundColor3 = PALETTE.textPrimary
-		knob.BorderSizePixel = 0
-		knob.Parent = track
-		local kc = Instance.new("UICorner")
-		kc.CornerRadius = UDim.new(1, 0)
-		kc.Parent = knob
-		return row, lbl, track, knob
-	end
+	local ToggleRow = Instance.new("Frame")
+	ToggleRow.LayoutOrder = 2
+	ToggleRow.Size = UDim2.new(1, 0, 0, 56)
+	ToggleRow.BackgroundColor3 = PALETTE.panelBg
+	ToggleRow.BorderSizePixel = 0
+	ToggleRow.Parent = FpsBody
 
-	local _, rowLabel, switchTrack, knob = makeRow(2, "OFF")
+	local rowCorner = Instance.new("UICorner")
+	rowCorner.CornerRadius = UDim.new(0, 10)
+	rowCorner.Parent = ToggleRow
+
+	local rowPadding = Instance.new("UIPadding")
+	rowPadding.PaddingLeft = UDim.new(0, 16)
+	rowPadding.PaddingRight = UDim.new(0, 16)
+	rowPadding.Parent = ToggleRow
+
+	local rowLabel = Instance.new("TextLabel")
+	rowLabel.AnchorPoint = Vector2.new(0, 0.5)
+	rowLabel.Position = UDim2.new(0, 0, 0.5, 0)
+	rowLabel.Size = UDim2.new(1, -70, 1, 0)
+	rowLabel.BackgroundTransparency = 1
+	rowLabel.Text = "OFF"
+	rowLabel.Font = Enum.Font.GothamSemibold
+	rowLabel.TextSize = 13
+	rowLabel.TextColor3 = PALETTE.textSecondary
+	rowLabel.TextXAlignment = Enum.TextXAlignment.Left
+	rowLabel.Parent = ToggleRow
+
+	local switchTrack = Instance.new("TextButton")
+	switchTrack.AnchorPoint = Vector2.new(1, 0.5)
+	switchTrack.Position = UDim2.new(1, 0, 0.5, 0)
+	switchTrack.Size = UDim2.new(0, 50, 0, 28)
+	switchTrack.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
+	switchTrack.AutoButtonColor = false
+	switchTrack.Text = ""
+	switchTrack.Parent = ToggleRow
+
+	local trackCorner = Instance.new("UICorner")
+	trackCorner.CornerRadius = UDim.new(1, 0)
+	trackCorner.Parent = switchTrack
+
+	local knob = Instance.new("Frame")
+	knob.AnchorPoint = Vector2.new(0, 0.5)
+	knob.Position = UDim2.new(0, 3, 0.5, 0)
+	knob.Size = UDim2.new(0, 22, 0, 22)
+	knob.BackgroundColor3 = PALETTE.textPrimary
+	knob.BorderSizePixel = 0
+	knob.Parent = switchTrack
+
+	local knobCorner = Instance.new("UICorner")
+	knobCorner.CornerRadius = UDim.new(1, 0)
+	knobCorner.Parent = knob
+
 	local StatusLabel2 = Instance.new("TextLabel")
 	StatusLabel2.LayoutOrder = 3
 	StatusLabel2.Size = UDim2.new(1, 0, 0, 16)
@@ -1470,6 +1398,7 @@ local function buildFpsBoostWindow()
 	local isOn = false
 	switchTrack.MouseButton1Click:Connect(function()
 		isOn = not isOn
+
 		TweenService:Create(switchTrack, TweenInfo.new(0.15), {
 			BackgroundColor3 = isOn and PALETTE.accent or Color3.fromRGB(45, 45, 51)
 		}):Play()
@@ -1480,6 +1409,7 @@ local function buildFpsBoostWindow()
 		rowLabel.TextColor3 = isOn and PALETTE.textPrimary or PALETTE.textSecondary
 		StatusLabel2.Text = isOn and "FPS boost is on — maximum optimization applied" or "FPS boost is off"
 		StatusLabel2.TextColor3 = isOn and PALETTE.success or PALETTE.textMuted
+
 		local ok, err = pcall(applyMaxFpsBoost, isOn)
 		if not ok then
 			warn("[LuckyStore] FPS boost error: " .. tostring(err))
@@ -1488,25 +1418,83 @@ local function buildFpsBoostWindow()
 		end
 	end)
 
-	local _, showFpsLabel, showFpsTrack, showFpsKnob = makeRow(4, "SHOW FPS: OFF")
+	-- ===== SHOW FPS toggle + floating counter box =====
+	local ShowFpsRow = Instance.new("Frame")
+	ShowFpsRow.LayoutOrder = 4
+	ShowFpsRow.Size = UDim2.new(1, 0, 0, 56)
+	ShowFpsRow.BackgroundColor3 = PALETTE.panelBg
+	ShowFpsRow.BorderSizePixel = 0
+	ShowFpsRow.Parent = FpsBody
 
+	local showFpsCorner = Instance.new("UICorner")
+	showFpsCorner.CornerRadius = UDim.new(0, 10)
+	showFpsCorner.Parent = ShowFpsRow
+
+	local showFpsPadding = Instance.new("UIPadding")
+	showFpsPadding.PaddingLeft = UDim.new(0, 16)
+	showFpsPadding.PaddingRight = UDim.new(0, 16)
+	showFpsPadding.Parent = ShowFpsRow
+
+	local showFpsLabel = Instance.new("TextLabel")
+	showFpsLabel.AnchorPoint = Vector2.new(0, 0.5)
+	showFpsLabel.Position = UDim2.new(0, 0, 0.5, 0)
+	showFpsLabel.Size = UDim2.new(1, -70, 1, 0)
+	showFpsLabel.BackgroundTransparency = 1
+	showFpsLabel.Text = "SHOW FPS: OFF"
+	showFpsLabel.Font = Enum.Font.GothamSemibold
+	showFpsLabel.TextSize = 13
+	showFpsLabel.TextColor3 = PALETTE.textSecondary
+	showFpsLabel.TextXAlignment = Enum.TextXAlignment.Left
+	showFpsLabel.Parent = ShowFpsRow
+
+	local showFpsTrack = Instance.new("TextButton")
+	showFpsTrack.AnchorPoint = Vector2.new(1, 0.5)
+	showFpsTrack.Position = UDim2.new(1, 0, 0.5, 0)
+	showFpsTrack.Size = UDim2.new(0, 50, 0, 28)
+	showFpsTrack.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
+	showFpsTrack.AutoButtonColor = false
+	showFpsTrack.Text = ""
+	showFpsTrack.Parent = ShowFpsRow
+
+	local showFpsTrackCorner = Instance.new("UICorner")
+	showFpsTrackCorner.CornerRadius = UDim.new(1, 0)
+	showFpsTrackCorner.Parent = showFpsTrack
+
+	local showFpsKnob = Instance.new("Frame")
+	showFpsKnob.AnchorPoint = Vector2.new(0, 0.5)
+	showFpsKnob.Position = UDim2.new(0, 3, 0.5, 0)
+	showFpsKnob.Size = UDim2.new(0, 22, 0, 22)
+	showFpsKnob.BackgroundColor3 = PALETTE.textPrimary
+	showFpsKnob.BorderSizePixel = 0
+	showFpsKnob.Parent = showFpsTrack
+
+	local showFpsKnobCorner = Instance.new("UICorner")
+	showFpsKnobCorner.CornerRadius = UDim.new(1, 0)
+	showFpsKnobCorner.Parent = showFpsKnob
+
+	-- Small floating FPS counter box, independent of this window (stays up if minimized/closed).
 	local FpsCounterBox = Instance.new("Frame")
 	FpsCounterBox.Name = "FpsCounterBox"
 	FpsCounterBox.AnchorPoint = Vector2.new(0.5, 1)
+	-- Centered horizontally, sitting just above the FPS boost window (which is itself
+	-- centered on screen), so it stays near the UI instead of a screen corner.
 	FpsCounterBox.Position = UDim2.new(0.5, 0, 0.5, -160)
 	FpsCounterBox.Size = UDim2.new(0, 70, 0, 28)
 	FpsCounterBox.BackgroundColor3 = PALETTE.panelBgAlt
 	FpsCounterBox.BorderSizePixel = 0
 	FpsCounterBox.Visible = false
 	FpsCounterBox.Parent = ScreenGui
-	local fcc = Instance.new("UICorner")
-	fcc.CornerRadius = UDim.new(0, 7)
-	fcc.Parent = FpsCounterBox
-	local fcs = Instance.new("UIStroke")
-	fcs.Color = PALETTE.accent
-	fcs.Transparency = 0.7
-	fcs.Thickness = 1
-	fcs.Parent = FpsCounterBox
+
+	local FpsCounterCorner = Instance.new("UICorner")
+	FpsCounterCorner.CornerRadius = UDim.new(0, 7)
+	FpsCounterCorner.Parent = FpsCounterBox
+
+	local FpsCounterStroke = Instance.new("UIStroke")
+	FpsCounterStroke.Color = PALETTE.accent
+	FpsCounterStroke.Transparency = 0.7
+	FpsCounterStroke.Thickness = 1
+	FpsCounterStroke.Parent = FpsCounterBox
+
 	local FpsCounterLabel = Instance.new("TextLabel")
 	FpsCounterLabel.Size = UDim2.fromScale(1, 1)
 	FpsCounterLabel.BackgroundTransparency = 1
@@ -1516,13 +1504,16 @@ local function buildFpsBoostWindow()
 	FpsCounterLabel.TextColor3 = PALETTE.textPrimary
 	FpsCounterLabel.Parent = FpsCounterBox
 
-	local fpsFrameCount, fpsElapsed, fpsConnection = 0, 0, nil
+	local fpsFrameCount = 0
+	local fpsElapsed = 0
+	local fpsConnection = nil
+
 	local function startFpsCounter()
 		fpsFrameCount = 0
 		fpsElapsed = 0
-		fpsConnection = RunService.RenderStepped:Connect(function(dt)
+		fpsConnection = RunService.RenderStepped:Connect(function(deltaTime)
 			fpsFrameCount = fpsFrameCount + 1
-			fpsElapsed = fpsElapsed + dt
+			fpsElapsed = fpsElapsed + deltaTime
 			if fpsElapsed >= 0.5 then
 				local fps = math.floor((fpsFrameCount / fpsElapsed) + 0.5)
 				FpsCounterLabel.Text = "FPS: " .. tostring(fps)
@@ -1531,13 +1522,22 @@ local function buildFpsBoostWindow()
 			end
 		end)
 	end
+
 	local function stopFpsCounter()
-		if fpsConnection then fpsConnection:Disconnect(); fpsConnection = nil end
+		if fpsConnection then
+			fpsConnection:Disconnect()
+			fpsConnection = nil
+		end
 	end
+
+	-- Hand these to the onCloseConfirmed handler set up above, now that they exist.
+	stopFpsCounterRef = stopFpsCounter
+	fpsCounterBoxRef = FpsCounterBox
 
 	local showFpsOn = false
 	showFpsTrack.MouseButton1Click:Connect(function()
 		showFpsOn = not showFpsOn
+
 		TweenService:Create(showFpsTrack, TweenInfo.new(0.15), {
 			BackgroundColor3 = showFpsOn and PALETTE.accent or Color3.fromRGB(45, 45, 51)
 		}):Play()
@@ -1546,121 +1546,21 @@ local function buildFpsBoostWindow()
 		}):Play()
 		showFpsLabel.Text = showFpsOn and "SHOW FPS: ON" or "SHOW FPS: OFF"
 		showFpsLabel.TextColor3 = showFpsOn and PALETTE.textPrimary or PALETTE.textSecondary
+
 		FpsCounterBox.Visible = showFpsOn
-		if showFpsOn then startFpsCounter() else stopFpsCounter() end
+		if showFpsOn then
+			startFpsCounter()
+		else
+			stopFpsCounter()
+		end
 	end)
-end
-
--- ======================= GAME CHOOSER =======================
-local function buildChooserWindow()
-	local ChooserWindow, ChooserBody = buildWindowShell({
-		name = "ChooserWindow",
-		title = CONFIG.STORE_NAME,
-		width = 300,
-		height = 340,
-	})
-	local Padding = Instance.new("UIPadding")
-	Padding.PaddingTop = UDim.new(0, 16)
-	Padding.PaddingBottom = UDim.new(0, 18)
-	Padding.PaddingLeft = UDim.new(0, 22)
-	Padding.PaddingRight = UDim.new(0, 22)
-	Padding.Parent = ChooserBody
-	local Layout = Instance.new("UIListLayout")
-	Layout.FillDirection = Enum.FillDirection.Vertical
-	Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	Layout.SortOrder = Enum.SortOrder.LayoutOrder
-	Layout.Padding = UDim.new(0, 10)
-	Layout.Parent = ChooserBody
-	local ChooseTitle = Instance.new("TextLabel")
-	ChooseTitle.LayoutOrder = 1
-	ChooseTitle.Size = UDim2.new(1, 0, 0, 20)
-	ChooseTitle.BackgroundTransparency = 1
-	ChooseTitle.Text = "CHOOSE YOUR SCRIPT"
-	ChooseTitle.Font = Enum.Font.GothamBold
-	ChooseTitle.TextSize = 14
-	ChooseTitle.TextColor3 = PALETTE.textPrimary
-	ChooseTitle.Parent = ChooserBody
-	local ChooseSubtitle = Instance.new("TextLabel")
-	ChooseSubtitle.LayoutOrder = 2
-	ChooseSubtitle.Size = UDim2.new(1, 0, 0, 16)
-	ChooseSubtitle.BackgroundTransparency = 1
-	ChooseSubtitle.Text = "2 scripts available"
-	ChooseSubtitle.Font = Enum.Font.Gotham
-	ChooseSubtitle.TextSize = 11
-	ChooseSubtitle.TextColor3 = PALETTE.textMuted
-	ChooseSubtitle.Parent = ChooserBody
-
-	local function makeScriptCard(order, title, desc, onClick)
-		local card = Instance.new("TextButton")
-		card.LayoutOrder = order
-		card.Size = UDim2.new(1, 0, 0, 70)
-		card.BackgroundColor3 = PALETTE.panelBg
-		card.AutoButtonColor = false
-		card.Text = ""
-		card.Parent = ChooserBody
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 10)
-		c.Parent = card
-		local s = Instance.new("UIStroke")
-		s.Color = PALETTE.accent
-		s.Transparency = 0.75
-		s.Thickness = 1
-		s.Parent = card
-		local p = Instance.new("UIPadding")
-		p.PaddingLeft = UDim.new(0, 14)
-		p.PaddingRight = UDim.new(0, 14)
-		p.Parent = card
-		local dot = Instance.new("Frame")
-		dot.AnchorPoint = Vector2.new(0, 0.5)
-		dot.Position = UDim2.new(0, 0, 0.5, 0)
-		dot.Size = UDim2.new(0, 6, 0, 6)
-		dot.BackgroundColor3 = PALETTE.accent
-		dot.BorderSizePixel = 0
-		dot.Parent = card
-		local dc = Instance.new("UICorner")
-		dc.CornerRadius = UDim.new(1, 0)
-		dc.Parent = dot
-		local tl = Instance.new("TextLabel")
-		tl.Position = UDim2.new(0, 16, 0, 12)
-		tl.Size = UDim2.new(1, -16, 0, 18)
-		tl.BackgroundTransparency = 1
-		tl.Text = title
-		tl.Font = Enum.Font.GothamSemibold
-		tl.TextSize = 13
-		tl.TextColor3 = PALETTE.textPrimary
-		tl.TextXAlignment = Enum.TextXAlignment.Left
-		tl.Parent = card
-		local dl = Instance.new("TextLabel")
-		dl.Position = UDim2.new(0, 16, 0, 34)
-		dl.Size = UDim2.new(1, -16, 0, 18)
-		dl.BackgroundTransparency = 1
-		dl.Text = desc
-		dl.Font = Enum.Font.Gotham
-		dl.TextSize = 11
-		dl.TextColor3 = PALETTE.textSecondary
-		dl.TextXAlignment = Enum.TextXAlignment.Left
-		dl.Parent = card
-		card.MouseEnter:Connect(function()
-			TweenService:Create(card, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBgAlt }):Play()
-		end)
-		card.MouseLeave:Connect(function()
-			TweenService:Create(card, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBg }):Play()
-		end)
-		card.MouseButton1Click:Connect(function()
-			ChooserWindow:Destroy()
-			local ok, err = pcall(onClick)
-			if not ok then warn("[LuckyStore] chooser click error: " .. tostring(err)) end
-		end)
-	end
-
-	makeScriptCard(3, "FPS BOOST", "Maximize your FPS, one toggle", buildFpsBoostWindow)
-	makeScriptCard(4, "SWAT SIMULATOR", "Aimbot, ESP, speed, godmode", buildSwatSimulatorWindow)
 end
 
 -- ======================= KEY LOGIC =======================
 local isValidating = false
+
 local function reasonToMessage(reason)
-	local m = {
+	local messages = {
 		no_http_capability = "HTTP requests unavailable in this executor.",
 		http_failure = "Could not reach remote server. Try again.",
 		malformed_json = "Remote configuration is malformed.",
@@ -1673,14 +1573,17 @@ local function reasonToMessage(reason)
 		not_found = "Invalid key.",
 		ok = "Key accepted.",
 	}
-	return m[reason] or "Unknown error."
+	return messages[reason] or "Unknown error."
 end
 
 local function handleCheckKey()
-	if isValidating then return end
+	if isValidating then
+		return
+	end
 	isValidating = true
 	CheckKeyButton.Text = "CHECKING..."
 	setStatus("Validating against remote server...", PALETTE.textSecondary)
+
 	local config, fetchErr = RemoteConfig.fetch()
 	if not config then
 		CheckKeyButton.Text = "CHECK KEY"
@@ -1688,23 +1591,28 @@ local function handleCheckKey()
 		isValidating = false
 		return
 	end
-	local valid, reason, _, expiresUnix = RemoteConfig.validateKey(config, KeyBox.Text)
+
+	local valid, reason, matchedEntry, expiresUnix = RemoteConfig.validateKey(config, KeyBox.Text)
 	CheckKeyButton.Text = "CHECK KEY"
+
 	if valid then
 		hasKicked = false
 		activeExpiryUnix = expiresUnix
+
 		if expiresUnix == -1 then
 			setStatus("Key accepted — no expiration.", PALETTE.success)
 		else
 			local secondsLeft = expiresUnix - os.time()
 			setStatus("Key accepted — expires in " .. formatClock(secondsLeft), PALETTE.success)
 		end
+
 		task.wait(2)
 		KeyWindow:Destroy()
 		buildChooserWindow()
 	else
 		setStatus(reasonToMessage(reason), PALETTE.danger)
 	end
+
 	isValidating = false
 end
 
@@ -1719,4 +1627,6 @@ end
 
 CheckKeyButton.MouseButton1Click:Connect(handleCheckKey)
 GetKeyButton.MouseButton1Click:Connect(handleGetKey)
+
+-- Note: client-side validation is a UX gate only, not tamper-proof security.
 setStatus("Enter your key to continue.", PALETTE.textSecondary)
