@@ -1,4 +1,3 @@
-
 --[[
 	LuckyStore Key System
 	Window 1: Key entry (drag/minimize/close, KEY+INFO tabs, HH:MM:SS countdown, auto-kick).
@@ -1336,11 +1335,17 @@ local function handleCheckKey()
 	CheckKeyButton.Text = "CHECK KEY"
 
 	if valid then
-		setStatus("Key accepted.", PALETTE.success)
 		hasKicked = false
 		activeExpiryUnix = expiresUnix
 
-		task.wait(0.4)
+		if expiresUnix == -1 then
+			setStatus("Key accepted — no expiration.", PALETTE.success)
+		else
+			local secondsLeft = expiresUnix - os.time()
+			setStatus("Key accepted — expires in " .. formatClock(secondsLeft), PALETTE.success)
+		end
+
+		task.wait(2)
 		KeyWindow:Destroy()
 		buildChooserWindow()
 	else
