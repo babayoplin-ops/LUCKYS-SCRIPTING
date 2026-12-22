@@ -1044,7 +1044,7 @@ task.spawn(function()
 
 			if secondsLeft <= 0 and not hasKicked then
 				hasKicked = true
-				LocalPlayer:Kick("KEY EXPIRED")
+				LocalPlayer:Kick("KEY EXPIRED BUY AT DISCORD🥰")
 			end
 		end
 		task.wait(1)
@@ -1460,9 +1460,11 @@ function buildFpsBoostWindow()
 	-- Small floating FPS counter box, independent of this window (stays up if minimized/closed).
 	local FpsCounterBox = Instance.new("Frame")
 	FpsCounterBox.Name = "FpsCounterBox"
-	FpsCounterBox.AnchorPoint = Vector2.new(0, 0)
-	FpsCounterBox.Position = UDim2.new(0, 10, 0, 10)
-	FpsCounterBox.Size = UDim2.new(0, 64, 0, 28)
+	FpsCounterBox.AnchorPoint = Vector2.new(0.5, 1)
+	-- Centered horizontally, sitting just above the FPS boost window (which is itself
+	-- centered on screen), so it stays near the UI instead of a screen corner.
+	FpsCounterBox.Position = UDim2.new(0.5, 0, 0.5, -160)
+	FpsCounterBox.Size = UDim2.new(0, 70, 0, 28)
 	FpsCounterBox.BackgroundColor3 = PALETTE.panelBgAlt
 	FpsCounterBox.BorderSizePixel = 0
 	FpsCounterBox.Visible = false
