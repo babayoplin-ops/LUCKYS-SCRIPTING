@@ -1,3 +1,4 @@
+
 --[[
 	LuckyStore Key System
 	Window 1: Key entry (drag/minimize/close, KEY+INFO tabs, HH:MM:SS countdown, auto-kick).
@@ -1108,69 +1109,121 @@ local function buildChooserWindow()
 end
 
 -- ======================= WINDOW 3: FPS BOOST (single toggle) =======================
-local removedPostEffects = {}
-local hiddenEffects = {}
+-- Save/restore-based optimizer: every property it changes is recorded first, so
+-- turning the toggle off restores the scene exactly instead of guessing defaults.
+local savedProperties = {}
 local savedQualityBefore = nil
+local fpsBoostEnabled = false
+local workspaceAddedConn = nil
+local lightingAddedConn = nil
+
+local function saveAndSet(instance, property, value)
+	local ok, original = pcall(function()
+		return instance[property]
+	end)
+	if not ok then
+		return
+	end
+	savedProperties[instance] = savedProperties[instance] or {}
+	if savedProperties[instance][property] == nil then
+		savedProperties[instance][property] = original
+	end
+	pcall(function()
+		instance[property] = value
+	end)
+end
+
+local function optimizeInstance(instance)
+	if instance:IsA("ParticleEmitter") or instance:IsA("Trail") or instance:IsA("Beam")
+		or instance:IsA("Fire") or instance:IsA("Smoke") or instance:IsA("Sparkles") then
+		saveAndSet(instance, "Enabled", false)
+	elseif instance:IsA("PostEffect") then
+		saveAndSet(instance, "Enabled", false)
+	elseif instance:IsA("BasePart") then
+		saveAndSet(instance, "CastShadow", false)
+		if instance:IsA("MeshPart") then
+			saveAndSet(instance, "TextureID", "")
+		end
+	elseif instance:IsA("Decal") or instance:IsA("Texture") then
+		saveAndSet(instance, "Transparency", 1)
+	elseif instance:IsA("SurfaceAppearance") then
+		saveAndSet(instance, "ColorMap", "")
+		saveAndSet(instance, "MetalnessMap", "")
+		saveAndSet(instance, "NormalMap", "")
+		saveAndSet(instance, "RoughnessMap", "")
+	end
+end
 
 local function applyMaxFpsBoost(enable)
+	fpsBoostEnabled = enable
+
 	if enable then
-		-- Remove post-processing effects
-		for _, className in ipairs({"BloomEffect", "SunRaysEffect", "ColorCorrectionEffect", "DepthOfFieldEffect"}) do
-			for _, obj in ipairs(Lighting:GetChildren()) do
-				if obj.ClassName == className and obj.Enabled ~= false then
-					obj.Enabled = false
-					table.insert(removedPostEffects, obj)
-				end
-			end
+		saveAndSet(Lighting, "GlobalShadows", false)
+		saveAndSet(Lighting, "FogEnd", 100000)
+		if Workspace:FindFirstChild("Terrain") then
+			saveAndSet(Workspace.Terrain, "Decoration", false)
 		end
 
-		-- Disable shadows
-		Lighting.GlobalShadows = false
+		for _, instance in ipairs(Workspace:GetDescendants()) do
+			optimizeInstance(instance)
+		end
+		for _, instance in ipairs(Lighting:GetDescendants()) do
+			optimizeInstance(instance)
+		end
 
-		-- Lowest graphics quality
 		pcall(function()
 			local settings_ = UserSettings():GetService("UserGameSettings")
 			savedQualityBefore = settings_.SavedQualityLevel
 			settings_.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
 		end)
 
-		-- Disable all particle-type effects in the workspace
-		for _, obj in ipairs(Workspace:GetDescendants()) do
-			if (obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles"))
-				and obj.Enabled ~= false then
-				obj.Enabled = false
-				table.insert(hiddenEffects, obj)
-			end
-		end
-
-		-- Uncap FPS if the executor exposes it
 		if setfpscap then
 			pcall(setfpscap, 0)
 		end
+
+		-- Catch anything streamed/spawned in after the toggle was switched on.
+		if not workspaceAddedConn then
+			workspaceAddedConn = Workspace.DescendantAdded:Connect(function(instance)
+				if fpsBoostEnabled then
+					optimizeInstance(instance)
+				end
+			end)
+		end
+		if not lightingAddedConn then
+			lightingAddedConn = Lighting.DescendantAdded:Connect(function(instance)
+				if fpsBoostEnabled then
+					optimizeInstance(instance)
+				end
+			end)
+		end
 	else
-		for _, obj in ipairs(removedPostEffects) do
-			if obj and obj.Parent then
-				obj.Enabled = true
+		for instance, properties in pairs(savedProperties) do
+			if instance and instance.Parent then
+				for property, original in pairs(properties) do
+					pcall(function()
+						instance[property] = original
+					end)
+				end
 			end
 		end
-		removedPostEffects = {}
-
-		Lighting.GlobalShadows = true
+		table.clear(savedProperties)
 
 		pcall(function()
 			local settings_ = UserSettings():GetService("UserGameSettings")
 			settings_.SavedQualityLevel = savedQualityBefore or Enum.SavedQualitySetting.Automatic
 		end)
 
-		for _, obj in ipairs(hiddenEffects) do
-			if obj and obj.Parent then
-				obj.Enabled = true
-			end
-		end
-		hiddenEffects = {}
-
 		if setfpscap then
 			pcall(setfpscap, 60)
+		end
+
+		if workspaceAddedConn then
+			workspaceAddedConn:Disconnect()
+			workspaceAddedConn = nil
+		end
+		if lightingAddedConn then
+			lightingAddedConn:Disconnect()
+			lightingAddedConn = nil
 		end
 	end
 end
