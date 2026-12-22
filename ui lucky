@@ -1,9 +1,10 @@
 --[[
-	LuckyStore Key System
+	LuckyStore Key System + SWAT Simulator
 	Window 1: Key entry (drag/minimize/close, KEY+INFO tabs, HH:MM:SS countdown, auto-kick).
 	On valid key -> window 1 destroyed, window 2 (game chooser) opens.
-	Window 2: CHOOSE YOUR SCRIPT -> FPS BOOST card -> window 3.
+	Window 2: CHOOSE YOUR SCRIPT -> FPS BOOST card -> window 3; SWAT SIMULATOR card -> window 4.
 	Window 3: single BOOST FPS ON/OFF toggle, applies maximum optimization live.
+	Window 4: SWAT SIMULATOR — aimbot/esp/speed/godmode toggles.
 	No external image/asset dependency.
 ]]
 
@@ -30,9 +31,6 @@ local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- ======================= PERSISTENT KEY ACTIVATION (survives re-execute/rejoin) =======================
--- Stores, per key name, the unix time it was FIRST activated. A duration-based key's
--- expiry is computed from that stored time, not from this run's SCRIPT_START_TIME,
--- so re-executing or rejoining does not reset the countdown.
 local ACTIVATION_FILE = "LuckyStore_activations.json"
 local hasFileIO = (writefile ~= nil and readfile ~= nil and isfile ~= nil)
 
@@ -69,9 +67,6 @@ local function saveActivations(activations)
 	end
 end
 
--- Returns the unix time this key was first activated, recording it on first use.
--- Falls back to this run's start time (resets every execute) if the executor has
--- no file I/O at all — there is nowhere else to persist it client-side.
 local function getOrCreateActivationTime(keyName)
 	if not hasFileIO then
 		return SCRIPT_START_TIME
@@ -95,7 +90,7 @@ local PALETTE = {
 	textPrimary = Color3.fromRGB(230, 230, 236),
 	textSecondary = Color3.fromRGB(150, 150, 158),
 	textMuted = Color3.fromRGB(120, 120, 130),
-	accent = Color3.fromRGB(196, 158, 76), -- muted gold, used sparingly
+	accent = Color3.fromRGB(196, 158, 76),
 	accentDim = Color3.fromRGB(70, 60, 32),
 	success = Color3.fromRGB(95, 198, 125),
 	danger = Color3.fromRGB(215, 95, 95),
@@ -230,7 +225,6 @@ function RemoteConfig.fetch()
 	}, nil
 end
 
--- Returns: valid(bool), reason(string), matchedEntry(table|nil), expiresUnix(number|nil, -1 = no expiry)
 function RemoteConfig.validateKey(config, inputKey)
 	if not config or not config.keys then
 		return false, "no_config", nil, nil
@@ -391,9 +385,6 @@ local function buildMark(parent, sizePx, accentOn)
 	return badge
 end
 
--- Builds a standard window shell (card, title bar with logo/title, minimize, close,
--- draggable, close-confirmation popup). Returns the window frame, the body container
--- to fill with page content, and the floating-minimize/close wiring already connected.
 local function buildWindowShell(opts)
 	local width = opts.width or 300
 	local height = opts.height or 340
@@ -431,7 +422,6 @@ local function buildWindowShell(opts)
 	WindowStroke.Thickness = 1
 	WindowStroke.Parent = Window
 
-	-- Title bar
 	local TitleBar = Instance.new("Frame")
 	TitleBar.Name = "TitleBar"
 	TitleBar.Size = UDim2.new(1, 0, 0, 44)
@@ -539,7 +529,6 @@ local function buildWindowShell(opts)
 
 	makeDraggable(TitleBar, Window)
 
-	-- Body container
 	local Body = Instance.new("Frame")
 	Body.Name = "Body"
 	Body.Size = UDim2.new(1, 0, 1, -44)
@@ -547,7 +536,6 @@ local function buildWindowShell(opts)
 	Body.BackgroundTransparency = 1
 	Body.Parent = Window
 
-	-- Floating minimized icon
 	local FloatingIcon = Instance.new("Frame")
 	FloatingIcon.Name = "FloatingIcon"
 	FloatingIcon.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -611,7 +599,6 @@ local function buildWindowShell(opts)
 		FloatingIcon.Visible = true
 	end)
 
-	-- Close confirmation overlay
 	local ConfirmOverlay = Instance.new("Frame")
 	ConfirmOverlay.Size = UDim2.fromScale(1, 1)
 	ConfirmOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
@@ -783,7 +770,6 @@ KeyContentContainer.Position = UDim2.new(0, 0, 0, 32)
 KeyContentContainer.BackgroundTransparency = 1
 KeyContentContainer.Parent = KeyBody
 
--- KEY page
 local KeyPage = Instance.new("Frame")
 KeyPage.Size = UDim2.fromScale(1, 1)
 KeyPage.BackgroundTransparency = 1
@@ -928,7 +914,6 @@ end
 local CheckKeyButton = createActionButton("CHECK KEY", 6, PALETTE.panelBgAlt, KeyPage)
 local GetKeyButton = createActionButton("GET KEY", 7, PALETTE.panelBg, KeyPage)
 
--- INFO page
 local InfoPage = Instance.new("Frame")
 InfoPage.Size = UDim2.fromScale(1, 1)
 InfoPage.BackgroundTransparency = 1
@@ -1015,7 +1000,6 @@ InfoTabButton.MouseButton1Click:Connect(function()
 end)
 setActiveKeyTab(KeyTabButton)
 
--- Countdown + auto-kick
 local activeExpiryUnix = nil
 local hasKicked = false
 
@@ -1051,13 +1035,319 @@ task.spawn(function()
 	end
 end)
 
+-- ======================= SWAT SIMULATOR: state + helpers =======================
+local SwatSim = {
+	aimbot = false,
+	esp = false,
+	speed = false,
+	godmode = false,
+	speedValue = 40,
+	rmbHeld = false,
+	connections = {},
+	espObjects = {},
+}
+
+local function swatGetEnemyCharacters()
+	local out = {}
+	local myTeam = LocalPlayer.Team
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and p.Character then
+			if myTeam == nil or p.Team ~= myTeam then
+				table.insert(out, p.Character)
+			end
+		end
+	end
+	return out
+end
+
+local function swatDisconnectAll()
+	for _, conn in ipairs(SwatSim.connections) do
+		pcall(function() conn:Disconnect() end)
+	end
+	table.clear(SwatSim.connections)
+	pcall(function() RunService:UnbindFromRenderStep("swatAimbot") end)
+end
+
+local function swatClearEsp()
+	for _, obj in ipairs(SwatSim.espObjects) do
+		pcall(function() if obj.box then obj.box:Remove() end end)
+		pcall(function() if obj.label then obj.label:Remove() end end)
+	end
+	table.clear(SwatSim.espObjects)
+end
+
+local function swatCreateEspObjects()
+	if not Drawing then return end
+	for _, char in ipairs(swatGetEnemyCharacters()) do
+		local box = Drawing.new("Square")
+		box.Visible = false
+		box.Thickness = 1
+		box.Filled = false
+		box.Color = Color3.fromRGB(215, 95, 95)
+		box.Transparency = 1
+		local label = Drawing.new("Text")
+		label.Visible = false
+		label.Center = true
+		label.Outline = true
+		label.Size = 13
+		label.Color = Color3.fromRGB(230, 230, 236)
+		table.insert(SwatSim.espObjects, { char = char, box = box, label = label })
+	end
+end
+
+local function swatUpdateEsp()
+	if not Drawing then return end
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	for _, obj in ipairs(SwatSim.espObjects) do
+		local char = obj.char
+		local head = char and char.Parent and char:FindFirstChild("Head")
+		local root = char and char.Parent and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char.Parent and char:FindFirstChildOfClass("Humanoid")
+		if head and root and hum and hum.Health > 0 then
+			local pos, onScreen = cam:WorldToViewportPoint(root.Position)
+			local headPos, headOn = cam:WorldToViewportPoint(head.Position)
+			if onScreen and headOn then
+				local height = math.abs(headPos.Y - pos.Y) * 2.6
+				local width = height * 0.55
+				obj.box.Size = Vector2.new(width, height)
+				obj.box.Position = Vector2.new(pos.X - width / 2, headPos.Y)
+				obj.box.Visible = true
+				obj.label.Text = hum.DisplayName
+				obj.label.Position = Vector2.new(pos.X, headPos.Y - 16)
+				obj.label.Visible = true
+			else
+				obj.box.Visible = false
+				obj.label.Visible = false
+			end
+		else
+			obj.box.Visible = false
+			obj.label.Visible = false
+		end
+	end
+end
+
+local function swatFindNearestEnemy()
+	local cam = workspace.CurrentCamera
+	local myChar = LocalPlayer.Character
+	if not cam or not myChar then return nil end
+	local myRoot = myChar:FindFirstChild("HumanoidRootPart")
+	if not myRoot then return nil end
+	local best, bestDist = nil, math.huge
+	for _, char in ipairs(swatGetEnemyCharacters()) do
+		local root = char:FindFirstChild("HumanoidRootPart")
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if root and hum and hum.Health > 0 then
+			local d = (root.Position - myRoot.Position).Magnitude
+			if d < bestDist and d < 600 then
+				bestDist = d
+				best = char
+			end
+		end
+	end
+	return best
+end
+
+local function swatAimAt(target)
+	local head = target and target:FindFirstChild("Head")
+	if not head then return end
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	cam.CFrame = CFrame.lookAt(cam.CFrame.Position, head.Position)
+end
+
+local function swatStartLoop()
+	if #SwatSim.connections > 0 then return end
+
+	local inputBegan = UserInputService.InputBegan:Connect(function(input, gp)
+		if gp then return end
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			SwatSim.rmbHeld = true
+		end
+	end)
+	table.insert(SwatSim.connections, inputBegan)
+
+	local inputEnded = UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			SwatSim.rmbHeld = false
+		end
+	end)
+	table.insert(SwatSim.connections, inputEnded)
+
+	RunService:BindToRenderStep("swatAimbot", Enum.RenderPriority.Camera.Value + 1, function()
+		if SwatSim.aimbot and SwatSim.rmbHeld then
+			local target = swatFindNearestEnemy()
+			if target then swatAimAt(target) end
+		end
+	end)
+
+	local renderStep = RunService.RenderStepped:Connect(function()
+		if SwatSim.esp then swatUpdateEsp() end
+	end)
+	table.insert(SwatSim.connections, renderStep)
+
+	local heartbeat = RunService.Heartbeat:Connect(function()
+		if SwatSim.speed then
+			local char = LocalPlayer.Character
+			if char then
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if hum then hum.WalkSpeed = SwatSim.speedValue end
+			end
+		end
+		if SwatSim.godmode then
+			local char = LocalPlayer.Character
+			if char then
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if hum then hum.Health = hum.MaxHealth end
+			end
+		end
+	end)
+	table.insert(SwatSim.connections, heartbeat)
+end
+
+local function swatOnToggle(feature, enabled)
+	SwatSim[feature] = enabled
+	if feature == "esp" then
+		if enabled then
+			if #SwatSim.espObjects == 0 then swatCreateEspObjects() end
+		else
+			swatClearEsp()
+		end
+	end
+	local anyOn = SwatSim.aimbot or SwatSim.esp or SwatSim.speed or SwatSim.godmode
+	if anyOn then
+		swatStartLoop()
+	else
+		swatDisconnectAll()
+	end
+end
+
+function buildSwatSimulatorWindow()
+	local SwatWindow, SwatBody = buildWindowShell({
+		name = "SwatSimulatorWindow",
+		title = CONFIG.STORE_NAME,
+		width = 300,
+		height = 420,
+		accentTitle = false,
+		onCloseConfirmed = function()
+			SwatSim.aimbot = false
+			SwatSim.esp = false
+			SwatSim.speed = false
+			SwatSim.godmode = false
+			swatDisconnectAll()
+			swatClearEsp()
+		end,
+	})
+
+	local Padding = Instance.new("UIPadding")
+	Padding.PaddingTop = UDim.new(0, 16)
+	Padding.PaddingBottom = UDim.new(0, 18)
+	Padding.PaddingLeft = UDim.new(0, 22)
+	Padding.PaddingRight = UDim.new(0, 22)
+	Padding.Parent = SwatBody
+
+	local Layout = Instance.new("UIListLayout")
+	Layout.FillDirection = Enum.FillDirection.Vertical
+	Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	Layout.SortOrder = Enum.SortOrder.LayoutOrder
+	Layout.Padding = UDim.new(0, 10)
+	Layout.Parent = SwatBody
+
+	local Header = Instance.new("TextLabel")
+	Header.LayoutOrder = 1
+	Header.Size = UDim2.new(1, 0, 0, 18)
+	Header.BackgroundTransparency = 1
+	Header.Text = "SWAT SIMULATOR"
+	Header.Font = Enum.Font.GothamBold
+	Header.TextSize = 14
+	Header.TextColor3 = PALETTE.textPrimary
+	Header.Parent = SwatBody
+
+	local function makeRow(order, feature, labelText)
+		local row = Instance.new("Frame")
+		row.LayoutOrder = order
+		row.Size = UDim2.new(1, 0, 0, 48)
+		row.BackgroundColor3 = PALETTE.panelBg
+		row.BorderSizePixel = 0
+		row.Parent = SwatBody
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 10)
+		corner.Parent = row
+
+		local rowPad = Instance.new("UIPadding")
+		rowPad.PaddingLeft = UDim.new(0, 16)
+		rowPad.PaddingRight = UDim.new(0, 16)
+		rowPad.Parent = row
+
+		local label = Instance.new("TextLabel")
+		label.AnchorPoint = Vector2.new(0, 0.5)
+		label.Position = UDim2.new(0, 0, 0.5, 0)
+		label.Size = UDim2.new(1, -70, 1, 0)
+		label.BackgroundTransparency = 1
+		label.Text = labelText .. ": OFF"
+		label.Font = Enum.Font.GothamSemibold
+		label.TextSize = 12
+		label.TextColor3 = PALETTE.textSecondary
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Parent = row
+
+		local track = Instance.new("TextButton")
+		track.AnchorPoint = Vector2.new(1, 0.5)
+		track.Position = UDim2.new(1, 0, 0.5, 0)
+		track.Size = UDim2.new(0, 46, 0, 26)
+		track.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
+		track.AutoButtonColor = false
+		track.Text = ""
+		track.Parent = row
+
+		local trackCorner = Instance.new("UICorner")
+		trackCorner.CornerRadius = UDim.new(1, 0)
+		trackCorner.Parent = track
+
+		local knob = Instance.new("Frame")
+		knob.AnchorPoint = Vector2.new(0, 0.5)
+		knob.Position = UDim2.new(0, 3, 0.5, 0)
+		knob.Size = UDim2.new(0, 20, 0, 20)
+		knob.BackgroundColor3 = PALETTE.textPrimary
+		knob.BorderSizePixel = 0
+		knob.Parent = track
+
+		local knobCorner = Instance.new("UICorner")
+		knobCorner.CornerRadius = UDim.new(1, 0)
+		knobCorner.Parent = knob
+
+		local isOn = false
+		track.MouseButton1Click:Connect(function()
+			isOn = not isOn
+			TweenService:Create(track, TweenInfo.new(0.15), {
+				BackgroundColor3 = isOn and PALETTE.accent or Color3.fromRGB(45, 45, 51)
+			}):Play()
+			TweenService:Create(knob, TweenInfo.new(0.15), {
+				Position = isOn and UDim2.new(1, -23, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+			}):Play()
+			label.Text = labelText .. (isOn and ": ON" or ": OFF")
+			label.TextColor3 = isOn and PALETTE.textPrimary or PALETTE.textSecondary
+			local ok, err = pcall(swatOnToggle, feature, isOn)
+			if not ok then
+				warn("[LuckyStore] SWAT " .. feature .. ": " .. tostring(err))
+			end
+		end)
+	end
+
+	makeRow(2, "aimbot", "AIMBOT")
+	makeRow(3, "esp", "ESP")
+	makeRow(4, "speed", "SPEED")
+	makeRow(5, "godmode", "GODMODE")
+end
+
 -- ======================= WINDOW 2: GAME CHOOSER =======================
 local function buildChooserWindow()
 	local ChooserWindow, ChooserBody = buildWindowShell({
 		name = "ChooserWindow",
 		title = CONFIG.STORE_NAME,
 		width = 300,
-		height = 260,
+		height = 340,
 	})
 
 	local Padding = Instance.new("UIPadding")
@@ -1088,85 +1378,87 @@ local function buildChooserWindow()
 	ChooseSubtitle.LayoutOrder = 2
 	ChooseSubtitle.Size = UDim2.new(1, 0, 0, 16)
 	ChooseSubtitle.BackgroundTransparency = 1
-	ChooseSubtitle.Text = "1 script available"
+	ChooseSubtitle.Text = "2 scripts available"
 	ChooseSubtitle.Font = Enum.Font.Gotham
 	ChooseSubtitle.TextSize = 11
 	ChooseSubtitle.TextColor3 = PALETTE.textMuted
 	ChooseSubtitle.Parent = ChooserBody
 
-	local FpsBoostCard = Instance.new("TextButton")
-	FpsBoostCard.LayoutOrder = 3
-	FpsBoostCard.Size = UDim2.new(1, 0, 0, 70)
-	FpsBoostCard.BackgroundColor3 = PALETTE.panelBg
-	FpsBoostCard.AutoButtonColor = false
-	FpsBoostCard.Text = ""
-	FpsBoostCard.Parent = ChooserBody
+	local function makeScriptCard(order, title, desc, onClick)
+		local card = Instance.new("TextButton")
+		card.LayoutOrder = order
+		card.Size = UDim2.new(1, 0, 0, 70)
+		card.BackgroundColor3 = PALETTE.panelBg
+		card.AutoButtonColor = false
+		card.Text = ""
+		card.Parent = ChooserBody
 
-	local cardCorner = Instance.new("UICorner")
-	cardCorner.CornerRadius = UDim.new(0, 10)
-	cardCorner.Parent = FpsBoostCard
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 10)
+		corner.Parent = card
 
-	local cardStroke = Instance.new("UIStroke")
-	cardStroke.Color = PALETTE.accent
-	cardStroke.Transparency = 0.75
-	cardStroke.Thickness = 1
-	cardStroke.Parent = FpsBoostCard
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = PALETTE.accent
+		stroke.Transparency = 0.75
+		stroke.Thickness = 1
+		stroke.Parent = card
 
-	local cardPadding = Instance.new("UIPadding")
-	cardPadding.PaddingLeft = UDim.new(0, 14)
-	cardPadding.PaddingRight = UDim.new(0, 14)
-	cardPadding.Parent = FpsBoostCard
+		local cardPad = Instance.new("UIPadding")
+		cardPad.PaddingLeft = UDim.new(0, 14)
+		cardPad.PaddingRight = UDim.new(0, 14)
+		cardPad.Parent = card
 
-	local accentDot = Instance.new("Frame")
-	accentDot.AnchorPoint = Vector2.new(0, 0.5)
-	accentDot.Position = UDim2.new(0, 0, 0.5, 0)
-	accentDot.Size = UDim2.new(0, 6, 0, 6)
-	accentDot.BackgroundColor3 = PALETTE.accent
-	accentDot.BorderSizePixel = 0
-	accentDot.Parent = FpsBoostCard
+		local dot = Instance.new("Frame")
+		dot.AnchorPoint = Vector2.new(0, 0.5)
+		dot.Position = UDim2.new(0, 0, 0.5, 0)
+		dot.Size = UDim2.new(0, 6, 0, 6)
+		dot.BackgroundColor3 = PALETTE.accent
+		dot.BorderSizePixel = 0
+		dot.Parent = card
 
-	local accentDotCorner = Instance.new("UICorner")
-	accentDotCorner.CornerRadius = UDim.new(1, 0)
-	accentDotCorner.Parent = accentDot
+		local dotCorner = Instance.new("UICorner")
+		dotCorner.CornerRadius = UDim.new(1, 0)
+		dotCorner.Parent = dot
 
-	local titleLabel = Instance.new("TextLabel")
-	titleLabel.Position = UDim2.new(0, 16, 0, 12)
-	titleLabel.Size = UDim2.new(1, -16, 0, 18)
-	titleLabel.BackgroundTransparency = 1
-	titleLabel.Text = "FPS BOOST"
-	titleLabel.Font = Enum.Font.GothamSemibold
-	titleLabel.TextSize = 13
-	titleLabel.TextColor3 = PALETTE.textPrimary
-	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-	titleLabel.Parent = FpsBoostCard
+		local titleL = Instance.new("TextLabel")
+		titleL.Position = UDim2.new(0, 16, 0, 12)
+		titleL.Size = UDim2.new(1, -16, 0, 18)
+		titleL.BackgroundTransparency = 1
+		titleL.Text = title
+		titleL.Font = Enum.Font.GothamSemibold
+		titleL.TextSize = 13
+		titleL.TextColor3 = PALETTE.textPrimary
+		titleL.TextXAlignment = Enum.TextXAlignment.Left
+		titleL.Parent = card
 
-	local descLabel = Instance.new("TextLabel")
-	descLabel.Position = UDim2.new(0, 16, 0, 34)
-	descLabel.Size = UDim2.new(1, -16, 0, 18)
-	descLabel.BackgroundTransparency = 1
-	descLabel.Text = "Maximize your FPS, one toggle"
-	descLabel.Font = Enum.Font.Gotham
-	descLabel.TextSize = 11
-	descLabel.TextColor3 = PALETTE.textSecondary
-	descLabel.TextXAlignment = Enum.TextXAlignment.Left
-	descLabel.Parent = FpsBoostCard
+		local descL = Instance.new("TextLabel")
+		descL.Position = UDim2.new(0, 16, 0, 34)
+		descL.Size = UDim2.new(1, -16, 0, 18)
+		descL.BackgroundTransparency = 1
+		descL.Text = desc
+		descL.Font = Enum.Font.Gotham
+		descL.TextSize = 11
+		descL.TextColor3 = PALETTE.textSecondary
+		descL.TextXAlignment = Enum.TextXAlignment.Left
+		descL.Parent = card
 
-	FpsBoostCard.MouseEnter:Connect(function()
-		TweenService:Create(FpsBoostCard, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBgAlt }):Play()
-	end)
-	FpsBoostCard.MouseLeave:Connect(function()
-		TweenService:Create(FpsBoostCard, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBg }):Play()
-	end)
+		card.MouseEnter:Connect(function()
+			TweenService:Create(card, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBgAlt }):Play()
+		end)
+		card.MouseLeave:Connect(function()
+			TweenService:Create(card, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBg }):Play()
+		end)
+		card.MouseButton1Click:Connect(function()
+			ChooserWindow:Destroy()
+			onClick()
+		end)
+	end
 
-	FpsBoostCard.MouseButton1Click:Connect(function()
-		ChooserWindow:Destroy()
-		buildFpsBoostWindow()
-	end)
+	makeScriptCard(3, "FPS BOOST", "Maximize your FPS, one toggle", buildFpsBoostWindow)
+	makeScriptCard(4, "SWAT SIMULATOR", "Aimbot, ESP, speed, godmode", buildSwatSimulatorWindow)
 end
 
 -- ======================= WINDOW 3: FPS BOOST (single toggle) =======================
--- Save/restore-based optimizer: every property it changes is recorded first, so
--- turning the toggle off restores the scene exactly instead of guessing defaults.
 local savedProperties = {}
 local savedQualityBefore = nil
 local fpsBoostEnabled = false
@@ -1237,7 +1529,6 @@ local function applyMaxFpsBoost(enable)
 			pcall(setfpscap, 0)
 		end
 
-		-- Catch anything streamed/spawned in after the toggle was switched on.
 		if not workspaceAddedConn then
 			workspaceAddedConn = Workspace.DescendantAdded:Connect(function(instance)
 				if fpsBoostEnabled then
@@ -1403,7 +1694,6 @@ function buildFpsBoostWindow()
 		end
 	end)
 
-	-- ===== SHOW FPS toggle + floating counter box =====
 	local ShowFpsRow = Instance.new("Frame")
 	ShowFpsRow.LayoutOrder = 4
 	ShowFpsRow.Size = UDim2.new(1, 0, 0, 56)
@@ -1457,12 +1747,9 @@ function buildFpsBoostWindow()
 	showFpsKnobCorner.CornerRadius = UDim.new(1, 0)
 	showFpsKnobCorner.Parent = showFpsKnob
 
-	-- Small floating FPS counter box, independent of this window (stays up if minimized/closed).
 	local FpsCounterBox = Instance.new("Frame")
 	FpsCounterBox.Name = "FpsCounterBox"
 	FpsCounterBox.AnchorPoint = Vector2.new(0.5, 1)
-	-- Centered horizontally, sitting just above the FPS boost window (which is itself
-	-- centered on screen), so it stays near the UI instead of a screen corner.
 	FpsCounterBox.Position = UDim2.new(0.5, 0, 0.5, -160)
 	FpsCounterBox.Size = UDim2.new(0, 70, 0, 28)
 	FpsCounterBox.BackgroundColor3 = PALETTE.panelBgAlt
@@ -1609,5 +1896,4 @@ end
 CheckKeyButton.MouseButton1Click:Connect(handleCheckKey)
 GetKeyButton.MouseButton1Click:Connect(handleGetKey)
 
--- Note: client-side validation is a UX gate only, not tamper-proof security.
 setStatus("Enter your key to continue.", PALETTE.textSecondary)
