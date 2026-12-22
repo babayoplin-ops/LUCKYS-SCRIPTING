@@ -1,10 +1,10 @@
 --[[
-	LuckyStore Key System + SWAT Simulator v2
+	LuckyStore Key System + SWAT Simulator v3
 	Window 1: Key entry (drag/minimize/close, KEY+INFO tabs, HH:MM:SS countdown, auto-kick).
 	On valid key -> window 1 destroyed, window 2 (game chooser) opens.
-	Window 2: CHOOSE YOUR SCRIPT -> FPS BOOST card -> window 3; SWAT SIMULATOR card -> window 4.
+	Window 2: CHOOSE YOUR SCRIPT -> FPS BOOST / SWAT SIMULATOR cards.
 	Window 3: single BOOST FPS ON/OFF toggle, applies maximum optimization live.
-	Window 4: SWAT SIMULATOR — horizontal 2x4 grid (aimbot, target, speed, godmode, auto laptop, auto cash, instant, fly).
+	Window 4: SWAT SIMULATOR — switch toggles, HEAD/BODY multi-select, remote pickup, instant interact.
 	No external image/asset dependency.
 ]]
 
@@ -816,7 +816,7 @@ end)
 -- ======================= SWAT SIMULATOR: state + helpers =======================
 local SwatSim = {
 	aimbot = false,
-	aimbotTarget = "Head",
+	aimbotTargets = { Head = true, Body = true },
 	aimbotRange = 800,
 	aimbotAlwaysOn = true,
 	esp = false,
@@ -937,73 +937,71 @@ local function swatFindNearestEnemy()
 	return best
 end
 
-local function swatGetTargetPart(char, mode)
-	if mode == "Body" then
-		return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+local function swatGetTargetPart(char)
+	local cam = workspace.CurrentCamera
+	if not cam then return nil end
+	local head = char:FindFirstChild("Head")
+	local body = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+	local center = cam.ViewportSize / 2
+	local best, bestDist = nil, math.huge
+	if SwatSim.aimbotTargets.Head and head then
+		local sp = cam:WorldToViewportPoint(head.Position)
+		local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+		if d < bestDist then bestDist = d; best = head end
 	end
-	return char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+	if SwatSim.aimbotTargets.Body and body then
+		local sp = cam:WorldToViewportPoint(body.Position)
+		local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+		if d < bestDist then bestDist = d; best = body end
+	end
+	return best or head or body
 end
 
 local function swatAimAt(target)
-	local part = swatGetTargetPart(target, SwatSim.aimbotTarget)
+	local part = swatGetTargetPart(target)
 	if not part then return end
 	local cam = workspace.CurrentCamera
 	if not cam then return end
 	cam.CFrame = CFrame.lookAt(cam.CFrame.Position, part.Position)
 end
 
-local function swatFindClosestByPattern(pattern)
+local function swatPickupAllMatching()
+	if not (SwatSim.autoLaptop or SwatSim.autoCash) then return end
 	local root = swatGetLocalRoot()
-	if not root then return nil end
-	local best, bestDist = nil, math.huge
-	for _, d in ipairs(workspace:GetDescendants()) do
-		local part = nil
-		if d:IsA("BasePart") then
-			part = d
-		elseif d:IsA("Model") and d.PrimaryPart then
-			part = d.PrimaryPart
-		end
-		if part and part.Parent then
-			local n = part.Name:lower()
-			local pn = part.Parent and part.Parent.Name:lower() or ""
-			if n:find(pattern) or pn:find(pattern) then
-				local dist = (part.Position - root.Position).Magnitude
-				if dist < bestDist then
-					bestDist = dist
-					best = part
-				end
-			end
-		end
-	end
-	return best
-end
+	if not root then return end
 
-local function swatFirePromptsNear(pos)
+	local function nameMatch(full)
+		full = full:lower()
+		if SwatSim.autoLaptop and full:find("laptop") then return true end
+		if SwatSim.autoCash and (full:find("cash") or full:find("money") or full:find("dollar") or full:find("bill")) then return true end
+		return false
+	end
+
+	local function fullName(inst)
+		local n = inst and inst.Name or ""
+		if inst and inst.Parent then n = n .. " " .. inst.Parent.Name end
+		return n
+	end
+
 	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ProximityPrompt") and d.Enabled and d.Parent then
-			local anchor = d.Parent:IsA("BasePart") and d.Parent or d.Parent:FindFirstChildWhichIsA("BasePart")
-			if anchor and (anchor.Position - pos).Magnitude < 15 then
+		if d:IsA("ProximityPrompt") and d.Enabled then
+			if nameMatch(fullName(d.Parent or d)) then
 				pcall(function()
+					d.MaxActivationDistance = math.huge
 					d.HoldDuration = 0
 					d:InputHoldBegin()
-					task.wait()
 					d:InputHoldEnd()
+				end)
+			end
+		elseif d:IsA("BasePart") and d.CanTouch and firetouchinterest then
+			if nameMatch(fullName(d)) and not d:FindFirstChildWhichIsA("ProximityPrompt") then
+				pcall(function()
+					firetouchinterest(root, d, 0)
+					firetouchinterest(root, d, 1)
 				end)
 			end
 		end
 	end
-end
-
-local function swatAutoGrab(pattern)
-	local root = swatGetLocalRoot()
-	if not root then return end
-	local part = swatFindClosestByPattern(pattern)
-	if not part then return end
-	pcall(function()
-		root.CFrame = part.CFrame + Vector3.new(0, 3, 0)
-	end)
-	task.wait(0.05)
-	swatFirePromptsNear(part.Position)
 end
 
 local function swatEnableInstantInteract()
@@ -1069,14 +1067,9 @@ local function swatStartLoop()
 			end
 		end
 		SwatSim.autoTimer = SwatSim.autoTimer + dt
-		if SwatSim.autoTimer > 0.3 then
+		if SwatSim.autoTimer > 0.6 then
 			SwatSim.autoTimer = 0
-			if SwatSim.autoLaptop then swatAutoGrab("laptop") end
-			if SwatSim.autoCash then
-				swatAutoGrab("cash")
-				swatAutoGrab("money")
-				swatAutoGrab("dollar")
-			end
+			swatPickupAllMatching()
 		end
 	end)
 	table.insert(SwatSim.connections, hb)
@@ -1108,8 +1101,8 @@ local function buildSwatSimulatorWindow()
 	local SwatWindow, SwatBody = buildWindowShell({
 		name = "SwatSimulatorWindow",
 		title = CONFIG.STORE_NAME,
-		width = 380,
-		height = 300,
+		width = 340,
+		height = 340,
 		accentTitle = false,
 		onCloseConfirmed = function()
 			SwatSim.aimbot = false
@@ -1129,13 +1122,6 @@ local function buildSwatSimulatorWindow()
 		end,
 	})
 
-	local OuterList = Instance.new("UIListLayout")
-	OuterList.FillDirection = Enum.FillDirection.Vertical
-	OuterList.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	OuterList.SortOrder = Enum.SortOrder.LayoutOrder
-	OuterList.Padding = UDim.new(0, 8)
-	OuterList.Parent = SwatBody
-
 	local BodyPad = Instance.new("UIPadding")
 	BodyPad.PaddingTop = UDim.new(0, 10)
 	BodyPad.PaddingBottom = UDim.new(0, 12)
@@ -1143,105 +1129,171 @@ local function buildSwatSimulatorWindow()
 	BodyPad.PaddingRight = UDim.new(0, 14)
 	BodyPad.Parent = SwatBody
 
+	local OuterList = Instance.new("UIListLayout")
+	OuterList.FillDirection = Enum.FillDirection.Vertical
+	OuterList.SortOrder = Enum.SortOrder.LayoutOrder
+	OuterList.Padding = UDim.new(0, 8)
+	OuterList.Parent = SwatBody
+
 	local Header = Instance.new("TextLabel")
 	Header.LayoutOrder = 1
-	Header.Size = UDim2.new(1, 0, 0, 18)
+	Header.Size = UDim2.new(1, 0, 0, 16)
 	Header.BackgroundTransparency = 1
 	Header.Text = "SWAT SIMULATOR"
 	Header.Font = Enum.Font.GothamBold
-	Header.TextSize = 13
+	Header.TextSize = 12
 	Header.TextColor3 = PALETTE.textPrimary
 	Header.Parent = SwatBody
 
+	local TargetRow = Instance.new("Frame")
+	TargetRow.LayoutOrder = 2
+	TargetRow.Size = UDim2.new(1, 0, 0, 34)
+	TargetRow.BackgroundColor3 = PALETTE.panelBg
+	TargetRow.BorderSizePixel = 0
+	TargetRow.Parent = SwatBody
+	local trc = Instance.new("UICorner")
+	trc.CornerRadius = UDim.new(0, 8)
+	trc.Parent = TargetRow
+	local trp = Instance.new("UIPadding")
+	trp.PaddingLeft = UDim.new(0, 12)
+	trp.PaddingRight = UDim.new(0, 12)
+	trp.Parent = TargetRow
+	local trl = Instance.new("UIListLayout")
+	trl.FillDirection = Enum.FillDirection.Horizontal
+	trl.SortOrder = Enum.SortOrder.LayoutOrder
+	trl.VerticalAlignment = Enum.VerticalAlignment.Center
+	trl.Padding = UDim.new(0, 6)
+	trl.Parent = TargetRow
+
+	local TLabel = Instance.new("TextLabel")
+	TLabel.LayoutOrder = 1
+	TLabel.Size = UDim2.new(0, 48, 1, 0)
+	TLabel.BackgroundTransparency = 1
+	TLabel.Text = "TARGET"
+	TLabel.Font = Enum.Font.GothamSemibold
+	TLabel.TextSize = 10
+	TLabel.TextColor3 = PALETTE.textSecondary
+	TLabel.TextXAlignment = Enum.TextXAlignment.Left
+	TLabel.Parent = TargetRow
+
+	local function makeChip(order, text, key)
+		local chip = Instance.new("TextButton")
+		chip.LayoutOrder = order
+		chip.Size = UDim2.new(0, 46, 0, 22)
+		chip.AutoButtonColor = false
+		chip.Text = text
+		chip.Font = Enum.Font.GothamSemibold
+		chip.TextSize = 10
+		chip.Parent = TargetRow
+		local cc = Instance.new("UICorner")
+		cc.CornerRadius = UDim.new(0, 6)
+		cc.Parent = chip
+
+		local function refresh()
+			local on = SwatSim.aimbotTargets[key]
+			chip.BackgroundColor3 = on and PALETTE.accent or Color3.fromRGB(45, 45, 51)
+			chip.TextColor3 = on and Color3.fromRGB(20, 20, 24) or PALETTE.textSecondary
+		end
+		refresh()
+
+		chip.MouseButton1Click:Connect(function()
+			SwatSim.aimbotTargets[key] = not SwatSim.aimbotTargets[key]
+			if not SwatSim.aimbotTargets.Head and not SwatSim.aimbotTargets.Body then
+				SwatSim.aimbotTargets[key] = true
+			end
+			refresh()
+		end)
+		return chip
+	end
+
+	makeChip(2, "HEAD", "Head")
+	makeChip(3, "BODY", "Body")
+
 	local GridHolder = Instance.new("Frame")
-	GridHolder.LayoutOrder = 2
-	GridHolder.Size = UDim2.new(1, 0, 0, 200)
+	GridHolder.LayoutOrder = 3
+	GridHolder.Size = UDim2.new(1, 0, 0, 160)
 	GridHolder.BackgroundTransparency = 1
 	GridHolder.Parent = SwatBody
 
 	local Grid = Instance.new("UIGridLayout")
-	Grid.CellSize = UDim2.new(0.5, -4, 0, 44)
+	Grid.CellSize = UDim2.new(0.5, -4, 0, 34)
 	Grid.CellPadding = UDim2.new(0, 8, 0, 8)
 	Grid.SortOrder = Enum.SortOrder.LayoutOrder
 	Grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	Grid.Parent = GridHolder
 
-	local function makeToggleCell(order, feature, labelText)
-		local cell = Instance.new("TextButton")
+	local function makeSwitchCell(order, feature, labelText)
+		local cell = Instance.new("Frame")
 		cell.LayoutOrder = order
 		cell.BackgroundColor3 = PALETTE.panelBg
-		cell.AutoButtonColor = false
-		cell.Text = ""
+		cell.BorderSizePixel = 0
 		cell.Parent = GridHolder
 		local c = Instance.new("UICorner")
 		c.CornerRadius = UDim.new(0, 8)
 		c.Parent = cell
-		local s = Instance.new("UIStroke")
-		s.Color = PALETTE.accent
-		s.Transparency = 0.85
-		s.Thickness = 1
-		s.Parent = cell
+		local p = Instance.new("UIPadding")
+		p.PaddingLeft = UDim.new(0, 10)
+		p.PaddingRight = UDim.new(0, 8)
+		p.Parent = cell
+
 		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.AnchorPoint = Vector2.new(0, 0.5)
+		lbl.Position = UDim2.new(0, 0, 0.5, 0)
+		lbl.Size = UDim2.new(1, -46, 1, 0)
 		lbl.BackgroundTransparency = 1
 		lbl.Text = labelText
 		lbl.Font = Enum.Font.GothamSemibold
-		lbl.TextSize = 11
+		lbl.TextSize = 10
 		lbl.TextColor3 = PALETTE.textSecondary
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.Parent = cell
+
+		local track = Instance.new("TextButton")
+		track.AnchorPoint = Vector2.new(1, 0.5)
+		track.Position = UDim2.new(1, 0, 0.5, 0)
+		track.Size = UDim2.new(0, 38, 0, 20)
+		track.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
+		track.AutoButtonColor = false
+		track.Text = ""
+		track.Parent = cell
+		local tc = Instance.new("UICorner")
+		tc.CornerRadius = UDim.new(1, 0)
+		tc.Parent = track
+
+		local knob = Instance.new("Frame")
+		knob.AnchorPoint = Vector2.new(0, 0.5)
+		knob.Position = UDim2.new(0, 3, 0.5, 0)
+		knob.Size = UDim2.new(0, 14, 0, 14)
+		knob.BackgroundColor3 = PALETTE.textPrimary
+		knob.BorderSizePixel = 0
+		knob.Parent = track
+		local kc = Instance.new("UICorner")
+		kc.CornerRadius = UDim.new(1, 0)
+		kc.Parent = knob
+
 		local isOn = false
-		cell.MouseButton1Click:Connect(function()
+		track.MouseButton1Click:Connect(function()
 			isOn = not isOn
-			TweenService:Create(cell, TweenInfo.new(0.12), {
-				BackgroundColor3 = isOn and PALETTE.panelBgAlt or PALETTE.panelBg
+			TweenService:Create(track, TweenInfo.new(0.12), {
+				BackgroundColor3 = isOn and PALETTE.accent or Color3.fromRGB(45, 45, 51)
 			}):Play()
-			TweenService:Create(s, TweenInfo.new(0.12), {
-				Transparency = isOn and 0.3 or 0.85
+			TweenService:Create(knob, TweenInfo.new(0.12), {
+				Position = isOn and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
 			}):Play()
-			lbl.Text = labelText .. (isOn and " ON" or "")
 			lbl.TextColor3 = isOn and PALETTE.textPrimary or PALETTE.textSecondary
 			local ok, err = pcall(swatOnToggle, feature, isOn)
 			if not ok then warn("[LuckyStore] SWAT " .. feature .. ": " .. tostring(err)) end
 		end)
 	end
 
-	local function makeTargetCell(order)
-		local cell = Instance.new("TextButton")
-		cell.LayoutOrder = order
-		cell.BackgroundColor3 = PALETTE.panelBg
-		cell.AutoButtonColor = false
-		cell.Text = ""
-		cell.Parent = GridHolder
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 8)
-		c.Parent = cell
-		local s = Instance.new("UIStroke")
-		s.Color = PALETTE.accent
-		s.Transparency = 0.55
-		s.Thickness = 1
-		s.Parent = cell
-		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.fromScale(1, 1)
-		lbl.BackgroundTransparency = 1
-		lbl.Text = "TARGET: HEAD"
-		lbl.Font = Enum.Font.GothamSemibold
-		lbl.TextSize = 11
-		lbl.TextColor3 = PALETTE.textPrimary
-		lbl.Parent = cell
-		cell.MouseButton1Click:Connect(function()
-			SwatSim.aimbotTarget = (SwatSim.aimbotTarget == "Head") and "Body" or "Head"
-			lbl.Text = "TARGET: " .. SwatSim.aimbotTarget:upper()
-		end)
-	end
-
-	makeToggleCell(1, "aimbot", "AIMBOT")
-	makeTargetCell(2)
-	makeToggleCell(3, "speed", "SPEED")
-	makeToggleCell(4, "godmode", "GODMODE")
-	makeToggleCell(5, "autoLaptop", "AUTO LAPTOP")
-	makeToggleCell(6, "autoCash", "AUTO CASH")
-	makeToggleCell(7, "instantInteract", "INSTANT")
-	makeToggleCell(8, "fly", "FLY")
+	makeSwitchCell(1, "aimbot", "AIMBOT")
+	makeSwitchCell(2, "esp", "ESP")
+	makeSwitchCell(3, "speed", "SPEED")
+	makeSwitchCell(4, "godmode", "GOD")
+	makeSwitchCell(5, "autoLaptop", "LAPTOP")
+	makeSwitchCell(6, "autoCash", "CASH")
+	makeSwitchCell(7, "instantInteract", "INSTANT")
+	makeSwitchCell(8, "fly", "FLY")
 end
 
 -- ======================= FPS BOOST =======================
@@ -1355,7 +1407,7 @@ local function buildFpsBoostWindow()
 	FeatureTitle.TextColor3 = PALETTE.textPrimary
 	FeatureTitle.Parent = FpsBody
 
-	local function makeRow(order, labelOn, labelOff, initialText)
+	local function makeRow(order, initialText)
 		local row = Instance.new("Frame")
 		row.LayoutOrder = order
 		row.Size = UDim2.new(1, 0, 0, 56)
@@ -1404,7 +1456,7 @@ local function buildFpsBoostWindow()
 		return row, lbl, track, knob
 	end
 
-	local _, rowLabel, switchTrack, knob = makeRow(2, "ON", "OFF", "OFF")
+	local _, rowLabel, switchTrack, knob = makeRow(2, "OFF")
 	local StatusLabel2 = Instance.new("TextLabel")
 	StatusLabel2.LayoutOrder = 3
 	StatusLabel2.Size = UDim2.new(1, 0, 0, 16)
@@ -1436,7 +1488,7 @@ local function buildFpsBoostWindow()
 		end
 	end)
 
-	local _, showFpsLabel, showFpsTrack, showFpsKnob = makeRow(4, "ON", "OFF", "SHOW FPS: OFF")
+	local _, showFpsLabel, showFpsTrack, showFpsKnob = makeRow(4, "SHOW FPS: OFF")
 
 	local FpsCounterBox = Instance.new("Frame")
 	FpsCounterBox.Name = "FpsCounterBox"
