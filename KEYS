@@ -2,16 +2,16 @@
   "store": "LuckyStore",
   "keys": [
     {
-      "key": "lucky",
-      "duration_seconds": null,
-      "expires_at": null,
-      "enabled": true
+      "key": "bitch",
+      "enabled": true,
+      "duration_seconds": 86400,
+      "expires_at": null
     },
     {
-      "key": "lucky3min",
-      "duration_seconds": 180,
-      "expires_at": null,
-      "enabled": true
+      "key": "lucky",
+      "enabled": true,
+      "duration_seconds": null,
+      "expires_at": null
     }
   ]
 }
