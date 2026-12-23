@@ -1,4 +1,3 @@
-
 -- LuckyStore Key System - SWAT Simulator Edition (No Recoil + Auto Reload + one-tap Instant Interact)
 print("[LuckyStore] script loaded")
 
@@ -2039,4 +2038,194 @@ buildSwatWindow = function()
 			v = math.clamp(math.floor(v + 0.5), minVal, maxVal)
 			value = v
 			lbl.Text = labelText .. ": " .. tostring(v)
-			local
+			local ratio = (v - minVal) / math.max(1, (maxVal - minVal))
+			fill.Size = UDim2.new(ratio, 0, 1, 0)
+			knob.Position = UDim2.new(ratio, 0, 0.5, 0)
+			if fire and onChange then
+				pcall(onChange, v)
+			end
+		end
+		setValue(initialValue, false)
+
+		local dragging = false
+		local function setFromX(x)
+			local absX = track.AbsolutePosition.X
+			local w = track.AbsoluteSize.X
+			if w <= 0 then return end
+			local r = math.clamp((x - absX) / w, 0, 1)
+			setValue(minVal + r * (maxVal - minVal), true)
+		end
+
+		hit.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				setFromX(input.Position.X)
+			end
+		end)
+		UserInputService.InputChanged:Connect(function(input)
+			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+				setFromX(input.Position.X)
+			end
+		end)
+		UserInputService.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = false
+			end
+		end)
+
+		minus.MouseButton1Click:Connect(function() setValue(value - 5, true) end)
+		plus.MouseButton1Click:Connect(function() setValue(value + 5, true) end)
+
+		return row
+	end
+
+	-- FARM page
+	local farmPage = makePage(1)
+	local farmGrid = Instance.new("UIGridLayout")
+	farmGrid.CellSize = UDim2.new(0.49, 0, 0, 62)
+	farmGrid.CellPadding = UDim2.new(0.02, 0, 0, 8)
+	farmGrid.SortOrder = Enum.SortOrder.LayoutOrder
+	farmGrid.Parent = farmPage
+
+	makeToggle(farmPage, 1, "Auto Stolen Cash", SWAT.autoCash, function(on)
+		SWAT.autoCash = on
+		if on then ensureSwatLoop() end
+	end)
+	makeToggle(farmPage, 2, "Auto Laptop", SWAT.autoLaptop, function(on)
+		SWAT.autoLaptop = on
+		if on then ensureSwatLoop() end
+	end)
+	makeToggle(farmPage, 3, "Auto Cuff NPC", SWAT.autoCuff, function(on)
+		SWAT.autoCuff = on
+		if on then ensureSwatLoop() end
+	end)
+
+	local interactBtn, interactLbl, interactSub = makeButtonRow(farmPage, 4, "INSTANT INTERACT", "TAP = ALL", function()
+		interactLbl.Text = "WORKING..."
+		doInstantInteract()
+		task.delay(1.2, function()
+			if interactLbl and interactLbl.Parent then
+				interactLbl.Text = "INSTANT INTERACT"
+			end
+		end)
+	end)
+
+	-- MOVE page
+	local movePage = makePage(2)
+	local moveLayout = Instance.new("UIListLayout")
+	moveLayout.FillDirection = Enum.FillDirection.Vertical
+	moveLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	moveLayout.Padding = UDim.new(0, 6)
+	moveLayout.Parent = movePage
+
+	makeToggle(movePage, 1, "Walkspeed Boost", SWAT.walkSpeedBoost, function(on)
+		SWAT.walkSpeedBoost = on
+		applyWalkSpeed()
+	end)
+	makeSlider(movePage, 2, "Walkspeed", 16, 200, SWAT.walkSpeedValue, function(v)
+		SWAT.walkSpeedValue = v
+		applyWalkSpeed()
+	end)
+	makeToggle(movePage, 3, "Noclip", SWAT.noclip, function(on)
+		SWAT.noclip = on
+		applyNoclip()
+	end)
+
+	-- COMBAT page
+	local combatPage = makePage(3)
+	local combatLayout = Instance.new("UIListLayout")
+	combatLayout.FillDirection = Enum.FillDirection.Vertical
+	combatLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	combatLayout.Padding = UDim.new(0, 6)
+	combatLayout.Parent = combatPage
+
+	makeToggle(combatPage, 1, "No Recoil", SWAT.noRecoil, function(on)
+		SWAT.noRecoil = on
+		if not on then lastCamCF = nil end
+	end)
+	makeToggle(combatPage, 2, "Auto Reload", SWAT.autoReload, function(on)
+		SWAT.autoReload = on
+	end)
+
+	local combatNote = Instance.new("TextLabel")
+	combatNote.LayoutOrder = 3
+	combatNote.Size = UDim2.new(1, 0, 0, 14)
+	combatNote.BackgroundTransparency = 1
+	combatNote.Text = "No Recoil locks camera while firing. Auto Reload fires Refil at 0 ammo."
+	combatNote.Font = Enum.Font.Gotham
+	combatNote.TextSize = 10
+	combatNote.TextColor3 = PALETTE.textMuted
+	combatNote.TextXAlignment = Enum.TextXAlignment.Left
+	combatNote.TextWrapped = true
+	combatNote.Parent = combatPage
+
+	selectTab(1)
+end
+
+-- ===== key logic =====
+local isValidating = false
+
+local function reasonToMessage(reason)
+	local messages = {
+		no_http_capability = "HTTP requests unavailable in this executor.",
+		http_failure = "Could not reach remote server. Try again.",
+		malformed_json = "Remote configuration is malformed.",
+		invalid_structure = "Remote configuration structure invalid.",
+		no_config = "Remote configuration unavailable.",
+		empty_key = "Enter a key first.",
+		disabled = "This key has been disabled.",
+		expired = "This key has expired.",
+		bad_expiry_format = "Key expiry data invalid.",
+		not_found = "Invalid key.",
+		ok = "Key accepted.",
+	}
+	return messages[reason] or "Unknown error."
+end
+
+local function handleCheckKey()
+	if isValidating then return end
+	isValidating = true
+	checkKeyBtn.Text = "CHECKING..."
+	setStatus("Validating against remote server...", PALETTE.textSecondary)
+	local config, fetchErr = RemoteConfig.fetch()
+	if not config then
+		checkKeyBtn.Text = "CHECK KEY"
+		setStatus(reasonToMessage(fetchErr), PALETTE.danger)
+		isValidating = false
+		return
+	end
+	local valid, reason, matchedEntry, expiresUnix = RemoteConfig.validateKey(config, keyBox.Text)
+	checkKeyBtn.Text = "CHECK KEY"
+	if valid then
+		hasKicked = false
+		activeExpiryUnix = expiresUnix
+		if expiresUnix == -1 then
+			setStatus("Key accepted - no expiration.", PALETTE.success)
+		else
+			local secondsLeft = expiresUnix - os.time()
+			setStatus("Key accepted - expires in " .. formatClock(secondsLeft), PALETTE.success)
+		end
+		task.wait(2)
+		if KeyFloating then KeyFloating:Destroy() end
+		KeyWindow:Destroy()
+		buildChooserWindow()
+	else
+		setStatus(reasonToMessage(reason), PALETTE.danger)
+	end
+	isValidating = false
+end
+
+local function handleGetKey()
+	local copied = setClipboardSafe(CONFIG.DISCORD_INVITE)
+	if copied then
+		setStatus("Discord link copied to clipboard.", PALETTE.success)
+	else
+		setStatus("Clipboard unavailable. Link: " .. CONFIG.DISCORD_INVITE, Color3.fromRGB(220, 170, 90))
+	end
+end
+
+checkKeyBtn.MouseButton1Click:Connect(handleCheckKey)
+getKeyBtn.MouseButton1Click:Connect(handleGetKey)
+setStatus("Enter your key to continue.", PALETTE.textSecondary)
+
+print("[LuckyStore] UI ready")
