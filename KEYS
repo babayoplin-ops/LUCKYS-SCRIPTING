@@ -1,17 +1,17 @@
+
 {
   "store": "LuckyStore",
   "keys": [
     {
-      "key": "bitch",
-      "enabled": true,
-      "duration_seconds": 86400,
-      "expires_at": null
-    },
-    {
       "key": "lucky",
       "enabled": true,
-      "duration_seconds": null,
-      "expires_at": null
+      "scripts": []
+    },
+    {
+      "key": "nigga",
+      "enabled": true,
+      "duration_seconds": 3600,
+      "scripts": ["SWAT SIMULATOR"]
     }
   ]
 }
