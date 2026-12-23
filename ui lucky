@@ -874,7 +874,7 @@ rightLayout.FillDirection = Enum.FillDirection.Vertical
 rightLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 rightLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 rightLayout.SortOrder = Enum.SortOrder.LayoutOrder
-rightLayout.Padding = UDim.new(0, 6)
+rightLayout.Padding = UDim.new(0, 7)
 rightLayout.Parent = rightCol
 
 local inputHolder = Instance.new("Frame")
@@ -915,62 +915,6 @@ keyBox.FocusLost:Connect(function()
 	TweenService:Create(ihs, TweenInfo.new(0.15), { Transparency = 0.87, Thickness = 1 }):Play()
 end)
 
--- quick-paste chips for local keys
-local QuickKeyRow = Instance.new("Frame")
-QuickKeyRow.LayoutOrder = 2
-QuickKeyRow.Size = UDim2.new(1, 0, 0, 24)
-QuickKeyRow.BackgroundTransparency = 1
-QuickKeyRow.Parent = rightCol
-
-local qkrLayout = Instance.new("UIListLayout")
-qkrLayout.FillDirection = Enum.FillDirection.Horizontal
-qkrLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-qkrLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-qkrLayout.SortOrder = Enum.SortOrder.LayoutOrder
-qkrLayout.Padding = UDim.new(0, 6)
-qkrLayout.Parent = QuickKeyRow
-
-local function makeQuickKeyChip(order, keyText, infoText)
-	local chip = Instance.new("TextButton")
-	chip.LayoutOrder = order
-	chip.Size = UDim2.new(0.48, 0, 1, 0)
-	chip.BackgroundColor3 = PALETTE.panelBg
-	chip.AutoButtonColor = false
-	chip.Text = ""
-	chip.Parent = QuickKeyRow
-
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 6)
-	c.Parent = chip
-
-	local st = Instance.new("UIStroke")
-	st.Color = PALETTE.accent
-	st.Transparency = 0.85
-	st.Thickness = 1
-	st.Parent = chip
-
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -8, 1, 0)
-	lbl.Position = UDim2.new(0, 4, 0, 0)
-	lbl.BackgroundTransparency = 1
-	lbl.Text = keyText .. " - " .. infoText
-	lbl.Font = Enum.Font.GothamSemibold
-	lbl.TextSize = 9
-	lbl.TextColor3 = PALETTE.textPrimary
-	lbl.TextTruncate = Enum.TextTruncate.AtEnd
-	lbl.Parent = chip
-
-	chip.MouseButton1Click:Connect(function()
-		keyBox.Text = keyText
-		setStatus("Pasted: " .. keyText .. " - " .. infoText, PALETTE.success)
-	end)
-
-	return chip
-end
-
-makeQuickKeyChip(1, "lucky", "all scripts, no expiry")
-makeQuickKeyChip(2, "nigga", "SWAT only, 1h")
-
 local function actionBtn(text, order, bg, parent)
 	local b = Instance.new("TextButton")
 	b.LayoutOrder = order
@@ -988,8 +932,8 @@ local function actionBtn(text, order, bg, parent)
 	return b
 end
 
-local checkKeyBtn = actionBtn("CHECK KEY", 3, PALETTE.panelBgAlt, rightCol)
-local getKeyBtn = actionBtn("GET KEY", 4, PALETTE.panelBg, rightCol)
+local checkKeyBtn = actionBtn("CHECK KEY", 2, PALETTE.panelBgAlt, rightCol)
+local getKeyBtn = actionBtn("GET KEY", 3, PALETTE.panelBg, rightCol)
 
 local InfoPage = Instance.new("Frame")
 InfoPage.Size = UDim2.fromScale(1, 1)
