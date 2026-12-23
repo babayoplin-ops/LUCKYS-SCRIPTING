@@ -1,4 +1,4 @@
--- LuckyStore Key System - SWAT Simulator Edition (Horizontal Compact)
+-- LuckyStore Key System - SWAT Simulator Edition (Tabs + Aimbot + fixed interact/cuff)
 print("[LuckyStore] script loaded")
 
 local CONFIG = {
@@ -243,7 +243,6 @@ local function buildMark(parent, sizePx, accentOn)
 	return badge
 end
 
--- horizontal-aware window shell, compact, with minimize + close confirmation
 local function buildWindowShell(opts)
 	local width = opts.width or 400
 	local height = opts.height or 220
@@ -263,7 +262,7 @@ local function buildWindowShell(opts)
 		local cam = workspace.CurrentCamera
 		local vp = cam and cam.ViewportSize
 		if vp and vp.X < 700 then
-			Window.Size = UDim2.new(0.92, 0, 0, height)
+			Window.Size = UDim2.new(0.94, 0, 0, height)
 		else
 			Window.Size = UDim2.new(0, width, 0, height)
 		end
@@ -574,7 +573,6 @@ ContentHolder.Position = UDim2.new(0, 0, 0, 26)
 ContentHolder.BackgroundTransparency = 1
 ContentHolder.Parent = KeyBody
 
--- KEY page: left info column + right input/buttons column (horizontal)
 local KeyPage = Instance.new("Frame")
 KeyPage.Size = UDim2.fromScale(1, 1)
 KeyPage.BackgroundTransparency = 1
@@ -595,7 +593,6 @@ keyRow.SortOrder = Enum.SortOrder.LayoutOrder
 keyRow.Padding = UDim.new(0, 12)
 keyRow.Parent = KeyPage
 
--- left column
 local leftCol = Instance.new("Frame")
 leftCol.LayoutOrder = 1
 leftCol.Size = UDim2.new(0, 126, 1, 0)
@@ -653,7 +650,6 @@ local function setStatus(text, color)
 	statusLabel.TextColor3 = color or PALETTE.textSecondary
 end
 
--- right column
 local rightCol = Instance.new("Frame")
 rightCol.LayoutOrder = 2
 rightCol.Size = UDim2.new(1, -138, 1, 0)
@@ -726,7 +722,6 @@ end
 local checkKeyBtn = actionBtn("CHECK KEY", 2, PALETTE.panelBgAlt, rightCol)
 local getKeyBtn = actionBtn("GET KEY", 3, PALETTE.panelBg, rightCol)
 
--- INFO page: 2x2 compact grid
 local InfoPage = Instance.new("Frame")
 InfoPage.Size = UDim2.fromScale(1, 1)
 InfoPage.BackgroundTransparency = 1
@@ -747,14 +742,14 @@ infoGrid.SortOrder = Enum.SortOrder.LayoutOrder
 infoGrid.Parent = InfoPage
 
 local function infoRow(order, labelText)
-	local row = Instance.new("Frame")
-	row.LayoutOrder = order
-	row.BackgroundColor3 = PALETTE.panelBg
-	row.BorderSizePixel = 0
-	row.Parent = InfoPage
+	local r = Instance.new("Frame")
+	r.LayoutOrder = order
+	r.BackgroundColor3 = PALETTE.panelBg
+	r.BorderSizePixel = 0
+	r.Parent = InfoPage
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, 7)
-	c.Parent = row
+	c.Parent = r
 	local lbl = Instance.new("TextLabel")
 	lbl.AnchorPoint = Vector2.new(0, 0.5)
 	lbl.Position = UDim2.new(0, 8, 0.5, 0)
@@ -765,7 +760,7 @@ local function infoRow(order, labelText)
 	lbl.TextSize = 10
 	lbl.TextColor3 = PALETTE.textMuted
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Parent = row
+	lbl.Parent = r
 	local val = Instance.new("TextLabel")
 	val.AnchorPoint = Vector2.new(1, 0.5)
 	val.Position = UDim2.new(1, -8, 0.5, 0)
@@ -777,7 +772,7 @@ local function infoRow(order, labelText)
 	val.TextColor3 = PALETTE.textPrimary
 	val.TextXAlignment = Enum.TextXAlignment.Right
 	val.TextTruncate = Enum.TextTruncate.AtEnd
-	val.Parent = row
+	val.Parent = r
 	return val
 end
 
@@ -884,13 +879,15 @@ local SWAT = {
 	walkSpeedBoost = false,
 	noclip = false,
 	walkSpeedValue = 16,
+	aimbot = false,
+	aimRange = 300,
 	loopTask = nil,
 }
 
 local CASH_KEYWORDS = { "cash", "money", "stolen", "bills", "stack" }
 local LAPTOP_KEYWORDS = { "laptop", "computer", "terminal", "evidence" }
 local NPC_KEYWORDS = { "suspect", "criminal", "npc", "hostage", "civilian" }
-local CUFF_KEYWORDS = { "cuff", "arrest", "handcuff", "restrain" }
+local CUFF_KEYWORDS = { "cuff", "arrest", "handcuff", "restrain", "surrender" }
 local DOOR_KEYWORDS = { "door", "gate", "vault" }
 
 local function nameMatches(name, keywords)
@@ -906,30 +903,55 @@ local function promptMatches(prompt, keywords)
 	return nameMatches(src, keywords)
 end
 
--- Fire a ProximityPrompt from anywhere (no walking needed)
-local function triggerPrompt(prompt)
-	if not prompt or not prompt.Enabled then return end
-	task.spawn(function()
-		pcall(function()
-			prompt:InputHoldBegin()
-			task.wait(math.min(prompt.HoldDuration or 0, 2) + 0.05)
-			prompt:InputHoldEnd()
-		end)
-	end)
+local function promptPart(prompt)
+	local p = prompt.Parent
+	if not p then return nil end
+	if p:IsA("BasePart") then return p end
+	if p:IsA("Model") or p:IsA("Folder") then
+		return p:FindFirstChildWhichIsA("BasePart", true)
+	end
+	return nil
 end
 
-local function triggerPromptsMatching(keywords)
+-- Trigger a prompt. If part+character exist, teleport to it briefly so the
+-- server-side distance check passes even from far away.
+local function triggerPrompt(prompt)
+	if not prompt or not prompt.Enabled then return end
+	local part = promptPart(prompt)
+	local ch = LocalPlayer.Character
+	local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+	local holdDur = prompt.HoldDuration or 0
+
+	local savedHold = holdDur
+	pcall(function() prompt.HoldDuration = 0 end)
+
+	if part and hrp then
+		local saved = hrp.CFrame
+		pcall(function()
+			hrp.CFrame = CFrame.new(part.Position + Vector3.new(0, 3, 0))
+		end)
+		task.wait(0.03)
+		pcall(function() prompt:InputHoldBegin() end)
+		task.wait(0.06)
+		pcall(function() prompt:InputHoldEnd() end)
+		task.wait(0.03)
+		pcall(function() hrp.CFrame = saved end)
+	else
+		pcall(function() prompt:InputHoldBegin() end)
+		task.wait(math.min(holdDur, 1) + 0.05)
+		pcall(function() prompt:InputHoldEnd() end)
+	end
+
+	pcall(function() prompt.HoldDuration = savedHold end)
+end
+
+local function triggerPromptsMatching(keywords, maxCount)
+	local count = 0
 	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("ProximityPrompt") and desc.Enabled and promptMatches(desc, keywords) then
 			triggerPrompt(desc)
-		end
-	end
-end
-
-local function triggerAllPrompts()
-	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if desc:IsA("ProximityPrompt") and desc.Enabled then
-			triggerPrompt(desc)
+			count = count + 1
+			if maxCount and count >= maxCount then break end
 		end
 	end
 end
@@ -959,33 +981,75 @@ local function collectNPCs()
 end
 
 local function secureEvidence(keywords)
-	-- remote route: fire from anywhere
 	for _, target in ipairs(collectTargets(keywords)) do
 		fireRemote(SecureEvidence, target)
+		fireRemote(SecureEvidence)
 	end
-	-- prompt route: trigger matching prompts from anywhere too
-	triggerPromptsMatching(keywords)
+	triggerPromptsMatching(keywords, 6)
 end
 
 local function cuffNPCs()
-	for _, npc in ipairs(collectNPCs()) do
-		fireRemote(ShoutNPC, npc)
-		fireRemote(SurrenderRemote, npc)
+	local npcs = collectNPCs()
+	for _, npc in ipairs(npcs) do
+		-- remotes from anywhere (multiple arg shapes, pcall-safe)
+		if ShoutNPC then
+			fireRemote(ShoutNPC, npc)
+			fireRemote(ShoutNPC, npc, "Cuff")
+			fireRemote(ShoutNPC, npc, "Arrest")
+		end
+		if SurrenderRemote then
+			fireRemote(SurrenderRemote, npc)
+		end
+		-- prompts inside the NPC (teleport-triggered so distance passes)
+		for _, d in ipairs(npc:GetDescendants()) do
+			if d:IsA("ProximityPrompt") and d.Enabled then
+				local txt = ((d.ActionText or "") .. " " .. (d.ObjectText or "")):lower()
+				if txt:find("cuff") or txt:find("arrest") or txt:find("restrain") or txt:find("surrender") then
+					triggerPrompt(d)
+				end
+			end
+		end
 	end
-	-- also trigger cuff/arrest prompts on any NPC
-	triggerPromptsMatching(CUFF_KEYWORDS)
+	triggerPromptsMatching(CUFF_KEYWORDS, 6)
 end
 
+local interactIndex = 0
+
 local function instantInteractAll()
-	-- 1) trigger every ProximityPrompt in the map (doors, laptops, pickups, etc.)
-	triggerAllPrompts()
-	-- 2) also fire door-specific remotes on any door part
+	-- 1) door remotes: fire on all door parts
 	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("BasePart") and nameMatches(desc.Name, DOOR_KEYWORDS) then
 			fireRemote(ChangeDoor, desc)
 			fireRemote(BreachDoor, desc)
 			fireRemote(ACS_DoorEvent, desc)
-			fireRemote(ACS_Breach, desc)
+			if ACS_Breach then fireRemote(ACS_Breach, desc) end
+		end
+	end
+
+	-- 2) all enabled prompts: process a rotating batch per cycle (teleport-trigger)
+	local prompts = {}
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") and desc.Enabled then
+			table.insert(prompts, desc)
+		end
+	end
+	if #prompts > 0 then
+		local processed = 0
+		for i = 1, #prompts do
+			interactIndex = (interactIndex % #prompts) + 1
+			local p = prompts[interactIndex]
+			triggerPrompt(p)
+			processed = processed + 1
+			if processed >= 10 then break end
+		end
+	end
+
+	-- 3) click detectors (executor helper, if present)
+	if fireclickdetector then
+		for _, desc in ipairs(Workspace:GetDescendants()) do
+			if desc:IsA("ClickDetector") and nameMatches(desc.Parent and desc.Parent.Name or "", DOOR_KEYWORDS) then
+				pcall(fireclickdetector, desc)
+			end
 		end
 	end
 end
@@ -1015,7 +1079,7 @@ local function swatLoop()
 		if SWAT.autoLaptop then secureEvidence(LAPTOP_KEYWORDS) end
 		if SWAT.autoCuff then cuffNPCs() end
 		if SWAT.instantInteract then instantInteractAll() end
-		task.wait(1.2)
+		task.wait(1.0)
 	end
 	SWAT.loopTask = nil
 end
@@ -1032,12 +1096,77 @@ LocalPlayer.CharacterAdded:Connect(function()
 	applyNoclip()
 end)
 
+-- ===== aimbot (head lock) =====
+local aimCandidates = {}
+
+task.spawn(function()
+	while true do
+		if SWAT.aimbot then
+			local list = {}
+			local myChar = LocalPlayer.Character
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= LocalPlayer then
+					local ch = plr.Character
+					if ch then
+						local hum = ch:FindFirstChildOfClass("Humanoid")
+						local head = ch:FindFirstChild("Head") or ch:FindFirstChild("HumanoidRootPart")
+						if hum and hum.Health > 0 and head and head:IsA("BasePart") then
+							table.insert(list, head)
+						end
+					end
+				end
+			end
+			for _, desc in ipairs(Workspace:GetDescendants()) do
+				if desc:IsA("Model") and desc ~= myChar then
+					local hum = desc:FindFirstChildOfClass("Humanoid")
+					if hum and hum.Health > 0 then
+						local head = desc:FindFirstChild("Head") or desc:FindFirstChild("HumanoidRootPart")
+						if head and head:IsA("BasePart") then
+							table.insert(list, head)
+						end
+					end
+				end
+			end
+			aimCandidates = list
+		end
+		task.wait(0.5)
+	end
+end)
+
+RunService:BindToRenderStep("LuckyStoreAimbot", Enum.RenderPriority.Camera.Value + 1, function()
+	if not SWAT.aimbot then return end
+	local cam = workspace.CurrentCamera
+	local ch = LocalPlayer.Character
+	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	if not cam or not root then return end
+	local best, bestDist = nil, SWAT.aimRange or 300
+	for _, part in ipairs(aimCandidates) do
+		if part and part.Parent then
+			local d = (part.Position - root.Position).Magnitude
+			if d < bestDist then
+				best, bestDist = part, d
+			end
+		end
+	end
+	if best then
+		local camPos = cam.CFrame.Position
+		cam.CFrame = CFrame.new(camPos, best.Position)
+		if mousemoverel then
+			local sp, onScreen = cam:WorldToViewportPoint(best.Position)
+			if onScreen then
+				local vp = cam.ViewportSize
+				pcall(mousemoverel, sp.X - vp.X * 0.5, sp.Y - vp.Y * 0.5)
+			end
+		end
+	end
+end)
+
 -- ===== forward declarations =====
 local buildChooserWindow
 local buildFpsBoostWindow
 local buildSwatWindow
 
--- ===== window 2: chooser (horizontal compact, cards side by side) =====
+-- ===== window 2: chooser =====
 buildChooserWindow = function()
 	local ChooserWindow, ChooserBody, ChooserFloating = buildWindowShell({
 		name = "ChooserWindow",
@@ -1140,15 +1269,15 @@ buildChooserWindow = function()
 		return c
 	end
 
-	card(1, "FPS BOOST", "Max FPS, one toggle", function()
+	card(1, "FPS BOOST", "Max FPS + show FPS", function()
 		buildFpsBoostWindow()
 	end)
-	card(2, "SWAT SIMULATOR", "Auto cash / laptop / cuff / interact / walkspeed / noclip", function()
+	card(2, "SWAT SIMULATOR", "Cash / laptop / cuff / interact / aimbot / noclip", function()
 		buildSwatWindow()
 	end)
 end
 
--- ===== window 3: fps boost (horizontal compact) =====
+-- ===== window 3: fps boost + show fps =====
 local savedProperties = {}
 local savedQualityBefore = nil
 local fpsBoostEnabled = false
@@ -1227,12 +1356,71 @@ local function applyMaxFpsBoost(enable)
 	end
 end
 
+-- floating FPS counter (global to this script)
+local FpsCounterBox = Instance.new("Frame")
+FpsCounterBox.Name = "FpsCounterBox"
+FpsCounterBox.AnchorPoint = Vector2.new(0.5, 0)
+FpsCounterBox.Position = UDim2.new(0.5, 0, 0, 10)
+FpsCounterBox.Size = UDim2.new(0, 70, 0, 24)
+FpsCounterBox.BackgroundColor3 = PALETTE.panelBgAlt
+FpsCounterBox.BorderSizePixel = 0
+FpsCounterBox.Visible = false
+FpsCounterBox.ZIndex = 50
+FpsCounterBox.Parent = ScreenGui
+
+local FpsCounterCorner = Instance.new("UICorner")
+FpsCounterCorner.CornerRadius = UDim.new(0, 7)
+FpsCounterCorner.Parent = FpsCounterBox
+
+local FpsCounterStroke = Instance.new("UIStroke")
+FpsCounterStroke.Color = PALETTE.accent
+FpsCounterStroke.Transparency = 0.7
+FpsCounterStroke.Thickness = 1
+FpsCounterStroke.Parent = FpsCounterBox
+
+local FpsCounterLabel = Instance.new("TextLabel")
+FpsCounterLabel.Size = UDim2.fromScale(1, 1)
+FpsCounterLabel.BackgroundTransparency = 1
+FpsCounterLabel.Text = "FPS: 0"
+FpsCounterLabel.Font = Enum.Font.GothamSemibold
+FpsCounterLabel.TextSize = 11
+FpsCounterLabel.TextColor3 = PALETTE.textPrimary
+FpsCounterLabel.Parent = FpsCounterBox
+
+local showFpsOn = false
+local fpsFrameCount = 0
+local fpsElapsed = 0
+local fpsConnection = nil
+
+local function startFpsCounter()
+	if fpsConnection then return end
+	fpsFrameCount = 0
+	fpsElapsed = 0
+	fpsConnection = RunService.RenderStepped:Connect(function(dt)
+		fpsFrameCount = fpsFrameCount + 1
+		fpsElapsed = fpsElapsed + dt
+		if fpsElapsed >= 0.5 then
+			local fps = math.floor((fpsFrameCount / fpsElapsed) + 0.5)
+			FpsCounterLabel.Text = "FPS: " .. tostring(fps)
+			fpsFrameCount = 0
+			fpsElapsed = 0
+		end
+	end)
+end
+
+local function stopFpsCounter()
+	if fpsConnection then
+		fpsConnection:Disconnect()
+		fpsConnection = nil
+	end
+end
+
 buildFpsBoostWindow = function()
 	local FpsWindow, FpsBody = buildWindowShell({
 		name = "FpsBoostWindow",
 		title = CONFIG.STORE_NAME,
 		width = 320,
-		height = 158,
+		height = 214,
 		accentTitle = false,
 	})
 	local pad = Instance.new("UIPadding")
@@ -1258,88 +1446,102 @@ buildFpsBoostWindow = function()
 	featTitle.TextColor3 = PALETTE.textPrimary
 	featTitle.Parent = FpsBody
 
-	local toggleRow = Instance.new("Frame")
-	toggleRow.LayoutOrder = 2
-	toggleRow.Size = UDim2.new(1, 0, 0, 48)
-	toggleRow.BackgroundColor3 = PALETTE.panelBg
-	toggleRow.BorderSizePixel = 0
-	toggleRow.Parent = FpsBody
-	local rc = Instance.new("UICorner")
-	rc.CornerRadius = UDim.new(0, 9)
-	rc.Parent = toggleRow
-	local rowLabel = Instance.new("TextLabel")
-	rowLabel.AnchorPoint = Vector2.new(0, 0.5)
-	rowLabel.Position = UDim2.new(0, 14, 0.5, 0)
-	rowLabel.Size = UDim2.new(1, -80, 1, 0)
-	rowLabel.BackgroundTransparency = 1
-	rowLabel.Text = "OFF"
-	rowLabel.Font = Enum.Font.GothamSemibold
-	rowLabel.TextSize = 12
-	rowLabel.TextColor3 = PALETTE.textSecondary
-	rowLabel.TextXAlignment = Enum.TextXAlignment.Left
-	rowLabel.Parent = toggleRow
+	local function toggleRow(order, labelText, initial, onChange)
+		local r = Instance.new("Frame")
+		r.LayoutOrder = order
+		r.Size = UDim2.new(1, 0, 0, 44)
+		r.BackgroundColor3 = PALETTE.panelBg
+		r.BorderSizePixel = 0
+		r.Parent = FpsBody
+		local rc = Instance.new("UICorner")
+		rc.CornerRadius = UDim.new(0, 9)
+		rc.Parent = r
+		local lbl = Instance.new("TextLabel")
+		lbl.AnchorPoint = Vector2.new(0, 0.5)
+		lbl.Position = UDim2.new(0, 14, 0.5, 0)
+		lbl.Size = UDim2.new(1, -80, 1, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText
+		lbl.Font = Enum.Font.GothamSemibold
+		lbl.TextSize = 12
+		lbl.TextColor3 = PALETTE.textSecondary
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = r
+		local track = Instance.new("TextButton")
+		track.AnchorPoint = Vector2.new(1, 0.5)
+		track.Position = UDim2.new(1, -14, 0.5, 0)
+		track.Size = UDim2.new(0, 44, 0, 24)
+		track.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
+		track.AutoButtonColor = false
+		track.Text = ""
+		track.Parent = r
+		local tc = Instance.new("UICorner")
+		tc.CornerRadius = UDim.new(1, 0)
+		tc.Parent = track
+		local knob = Instance.new("Frame")
+		knob.AnchorPoint = Vector2.new(0, 0.5)
+		knob.Position = UDim2.new(0, 3, 0.5, 0)
+		knob.Size = UDim2.new(0, 18, 0, 18)
+		knob.BackgroundColor3 = PALETTE.textPrimary
+		knob.BorderSizePixel = 0
+		knob.Parent = track
+		local kc = Instance.new("UICorner")
+		kc.CornerRadius = UDim.new(1, 0)
+		kc.Parent = knob
 
-	local track = Instance.new("TextButton")
-	track.AnchorPoint = Vector2.new(1, 0.5)
-	track.Position = UDim2.new(1, -14, 0.5, 0)
-	track.Size = UDim2.new(0, 44, 0, 24)
-	track.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
-	track.AutoButtonColor = false
-	track.Text = ""
-	track.Parent = toggleRow
-	local tc2 = Instance.new("UICorner")
-	tc2.CornerRadius = UDim.new(1, 0)
-	tc2.Parent = track
-	local knob = Instance.new("Frame")
-	knob.AnchorPoint = Vector2.new(0, 0.5)
-	knob.Position = UDim2.new(0, 3, 0.5, 0)
-	knob.Size = UDim2.new(0, 18, 0, 18)
-	knob.BackgroundColor3 = PALETTE.textPrimary
-	knob.BorderSizePixel = 0
-	knob.Parent = track
-	local kc = Instance.new("UICorner")
-	kc.CornerRadius = UDim.new(1, 0)
-	kc.Parent = knob
+		local isOn = initial
+		local function render()
+			TweenService:Create(track, TweenInfo.new(0.12), {
+				BackgroundColor3 = isOn and PALETTE.accent or Color3.fromRGB(45, 45, 51)
+			}):Play()
+			TweenService:Create(knob, TweenInfo.new(0.12), {
+				Position = isOn and UDim2.new(1, -21, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+			}):Play()
+			lbl.TextColor3 = isOn and PALETTE.textPrimary or PALETTE.textSecondary
+		end
+		render()
+		track.MouseButton1Click:Connect(function()
+			isOn = not isOn
+			render()
+			onChange(isOn)
+		end)
+	end
+
+	toggleRow(2, "BOOST FPS", fpsBoostEnabled, function(on)
+		local ok, err = pcall(applyMaxFpsBoost, on)
+		if not ok then
+			warn("[LuckyStore] FPS boost error: " .. tostring(err))
+		end
+	end)
+
+	toggleRow(3, "SHOW FPS", showFpsOn, function(on)
+		showFpsOn = on
+		FpsCounterBox.Visible = on
+		if on then
+			startFpsCounter()
+		else
+			stopFpsCounter()
+		end
+	end)
 
 	local statusLbl = Instance.new("TextLabel")
-	statusLbl.LayoutOrder = 3
+	statusLbl.LayoutOrder = 4
 	statusLbl.Size = UDim2.new(1, 0, 0, 14)
 	statusLbl.BackgroundTransparency = 1
-	statusLbl.Text = "FPS boost is off"
+	statusLbl.Text = "Toggles apply live"
 	statusLbl.Font = Enum.Font.Gotham
 	statusLbl.TextSize = 10
 	statusLbl.TextColor3 = PALETTE.textMuted
 	statusLbl.Parent = FpsBody
-
-	local isOn = false
-	track.MouseButton1Click:Connect(function()
-		isOn = not isOn
-		TweenService:Create(track, TweenInfo.new(0.15), {
-			BackgroundColor3 = isOn and PALETTE.accent or Color3.fromRGB(45, 45, 51)
-		}):Play()
-		TweenService:Create(knob, TweenInfo.new(0.15), {
-			Position = isOn and UDim2.new(1, -21, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-		}):Play()
-		rowLabel.Text = isOn and "ON" or "OFF"
-		rowLabel.TextColor3 = isOn and PALETTE.textPrimary or PALETTE.textSecondary
-		statusLbl.Text = isOn and "FPS boost is on - max optimization" or "FPS boost is off"
-		statusLbl.TextColor3 = isOn and PALETTE.success or PALETTE.textMuted
-		local ok, err = pcall(applyMaxFpsBoost, isOn)
-		if not ok then
-			warn("[LuckyStore] FPS boost error: " .. tostring(err))
-			statusLbl.Text = "Error applying boost"
-			statusLbl.TextColor3 = PALETTE.danger
-		end
-	end)
 end
 
--- ===== window 4: swat simulator (horizontal compact, 2-col grid, slider) =====
+-- ===== window 4: swat simulator with tabs =====
 buildSwatWindow = function()
 	local SwatWindow, SwatBody = buildWindowShell({
 		name = "SwatWindow",
 		title = CONFIG.STORE_NAME,
-		width = 440,
-		height = 248,
+		width = 420,
+		height = 228,
 		accentTitle = false,
 		onCloseConfirmed = function()
 			SWAT.autoCash = false
@@ -1348,76 +1550,108 @@ buildSwatWindow = function()
 			SWAT.instantInteract = false
 			SWAT.walkSpeedBoost = false
 			SWAT.noclip = false
+			SWAT.aimbot = false
 			applyWalkSpeed()
 			applyNoclip()
 		end,
 	})
 
 	local pad = Instance.new("UIPadding")
-	pad.PaddingTop = UDim.new(0, 10)
+	pad.PaddingTop = UDim.new(0, 8)
 	pad.PaddingBottom = UDim.new(0, 10)
-	pad.PaddingLeft = UDim.new(0, 14)
-	pad.PaddingRight = UDim.new(0, 14)
+	pad.PaddingLeft = UDim.new(0, 12)
+	pad.PaddingRight = UDim.new(0, 12)
 	pad.Parent = SwatBody
 
-	local layout = Instance.new("UIListLayout")
-	layout.FillDirection = Enum.FillDirection.Vertical
-	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Padding = UDim.new(0, 6)
-	layout.Parent = SwatBody
+	local rootLayout = Instance.new("UIListLayout")
+	rootLayout.FillDirection = Enum.FillDirection.Vertical
+	rootLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	rootLayout.Padding = UDim.new(0, 6)
+	rootLayout.Parent = SwatBody
 
-	local title = Instance.new("TextLabel")
-	title.LayoutOrder = 1
-	title.Size = UDim2.new(1, 0, 0, 14)
-	title.BackgroundTransparency = 1
-	title.Text = "SWAT SIMULATOR"
-	title.Font = Enum.Font.GothamBold
-	title.TextSize = 12
-	title.TextColor3 = PALETTE.textPrimary
-	title.Parent = SwatBody
+	-- colorless tab bar
+	local tabBar = Instance.new("Frame")
+	tabBar.LayoutOrder = 1
+	tabBar.Size = UDim2.new(1, 0, 0, 26)
+	tabBar.BackgroundTransparency = 1
+	tabBar.Parent = SwatBody
 
-	-- 2-column grid container
-	local grid = Instance.new("Frame")
-	grid.LayoutOrder = 2
-	grid.Size = UDim2.new(1, 0, 0, 108)
-	grid.BackgroundTransparency = 1
-	grid.Parent = SwatBody
+	local tabBarLayout = Instance.new("UIListLayout")
+	tabBarLayout.FillDirection = Enum.FillDirection.Horizontal
+	tabBarLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	tabBarLayout.Padding = UDim.new(0, 4)
+	tabBarLayout.Parent = tabBar
 
-	local colLeft = Instance.new("Frame")
-	colLeft.Size = UDim2.new(0.5, -4, 1, 0)
-	colLeft.Position = UDim2.new(0, 0, 0, 0)
-	colLeft.BackgroundTransparency = 1
-	colLeft.Parent = grid
+	local tabNames = { "FARM", "MOVE", "AIM" }
+	local tabButtons = {}
+	local tabUnderlines = {}
 
-	local colLeftLayout = Instance.new("UIListLayout")
-	colLeftLayout.FillDirection = Enum.FillDirection.Vertical
-	colLeftLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	colLeftLayout.Padding = UDim.new(0, 6)
-	colLeftLayout.Parent = colLeft
+	for i, name in ipairs(tabNames) do
+		local b = Instance.new("TextButton")
+		b.LayoutOrder = i
+		b.Size = UDim2.new(0, 84, 1, 0)
+		b.BackgroundTransparency = 1
+		b.AutoButtonColor = false
+		b.Text = name
+		b.Font = Enum.Font.GothamSemibold
+		b.TextSize = 11
+		b.TextColor3 = PALETTE.textMuted
+		b.Parent = tabBar
 
-	local colRight = Instance.new("Frame")
-	colRight.Size = UDim2.new(0.5, -4, 1, 0)
-	colRight.Position = UDim2.new(0.5, 4, 0, 0)
-	colRight.BackgroundTransparency = 1
-	colRight.Parent = grid
+		local ul = Instance.new("Frame")
+		ul.AnchorPoint = Vector2.new(0.5, 1)
+		ul.Position = UDim2.new(0.5, 0, 1, -1)
+		ul.Size = UDim2.new(0.72, 0, 0, 2)
+		ul.BackgroundColor3 = PALETTE.textPrimary
+		ul.BorderSizePixel = 0
+		ul.Visible = false
+		ul.Parent = b
 
-	local colRightLayout = Instance.new("UIListLayout")
-	colRightLayout.FillDirection = Enum.FillDirection.Vertical
-	colRightLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	colRightLayout.Padding = UDim.new(0, 6)
-	colRightLayout.Parent = colRight
+		tabButtons[i] = b
+		tabUnderlines[i] = ul
+	end
 
-	local function makeToggleRow(parent, order, labelText, initial, onChange)
-		local row = Instance.new("Frame")
-		row.LayoutOrder = order
-		row.Size = UDim2.new(1, 0, 0, 32)
-		row.BackgroundColor3 = PALETTE.panelBg
-		row.BorderSizePixel = 0
-		row.Parent = parent
+	local pagesHolder = Instance.new("Frame")
+	pagesHolder.LayoutOrder = 2
+	pagesHolder.Size = UDim2.new(1, 0, 0, 140)
+	pagesHolder.BackgroundTransparency = 1
+	pagesHolder.Parent = SwatBody
+
+	local pages = {}
+
+	local function makePage(index)
+		local p = Instance.new("Frame")
+		p.Size = UDim2.fromScale(1, 1)
+		p.BackgroundTransparency = 1
+		p.Visible = false
+		p.Parent = pagesHolder
+		pages[index] = p
+		return p
+	end
+
+	local function selectTab(index)
+		for i = 1, #pages do
+			pages[i].Visible = (i == index)
+			tabUnderlines[i].Visible = (i == index)
+			tabButtons[i].TextColor3 = (i == index) and PALETTE.textPrimary or PALETTE.textMuted
+		end
+	end
+
+	for i, b in ipairs(tabButtons) do
+		b.MouseButton1Click:Connect(function() selectTab(i) end)
+	end
+
+	-- toggle row builder
+	local function makeToggle(parent, order, labelText, initial, onChange, wide)
+		local r = Instance.new("Frame")
+		r.LayoutOrder = order
+		r.Size = UDim2.new(wide and 1 or 0.49, 0, 0, 32)
+		r.BackgroundColor3 = PALETTE.panelBg
+		r.BorderSizePixel = 0
+		r.Parent = parent
 		local cn = Instance.new("UICorner")
 		cn.CornerRadius = UDim.new(0, 7)
-		cn.Parent = row
+		cn.Parent = r
 		local lbl = Instance.new("TextLabel")
 		lbl.AnchorPoint = Vector2.new(0, 0.5)
 		lbl.Position = UDim2.new(0, 10, 0.5, 0)
@@ -1429,7 +1663,7 @@ buildSwatWindow = function()
 		lbl.TextColor3 = PALETTE.textSecondary
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
-		lbl.Parent = row
+		lbl.Parent = r
 		local track = Instance.new("TextButton")
 		track.AnchorPoint = Vector2.new(1, 0.5)
 		track.Position = UDim2.new(1, -10, 0.5, 0)
@@ -1437,7 +1671,7 @@ buildSwatWindow = function()
 		track.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
 		track.AutoButtonColor = false
 		track.Text = ""
-		track.Parent = row
+		track.Parent = r
 		local tc = Instance.new("UICorner")
 		tc.CornerRadius = UDim.new(1, 0)
 		tc.Parent = track
@@ -1468,113 +1702,221 @@ buildSwatWindow = function()
 			render()
 			onChange(isOn)
 		end)
+		return r
+	end
+
+	-- easy slider: big draggable track + knob + minus/plus buttons
+	local function makeSlider(parent, order, labelText, minVal, maxVal, initialValue, onChange)
+		local row = Instance.new("Frame")
+		row.LayoutOrder = order
+		row.Size = UDim2.new(1, 0, 0, 56)
+		row.BackgroundColor3 = PALETTE.panelBg
+		row.BorderSizePixel = 0
+		row.Parent = parent
+		local rc = Instance.new("UICorner")
+		rc.CornerRadius = UDim.new(0, 7)
+		rc.Parent = row
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Position = UDim2.new(0, 10, 0, 5)
+		lbl.Size = UDim2.new(1, -20, 0, 14)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText .. ": " .. tostring(initialValue)
+		lbl.Font = Enum.Font.GothamSemibold
+		lbl.TextSize = 10
+		lbl.TextColor3 = PALETTE.textSecondary
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = row
+
+		local minus = Instance.new("TextButton")
+		minus.Position = UDim2.new(0, 10, 0, 25)
+		minus.Size = UDim2.new(0, 24, 0, 22)
+		minus.BackgroundColor3 = PALETTE.panelBgAlt
+		minus.AutoButtonColor = false
+		minus.Text = "-"
+		minus.Font = Enum.Font.GothamBold
+		minus.TextSize = 14
+		minus.TextColor3 = PALETTE.textPrimary
+		minus.Parent = row
+		local mc = Instance.new("UICorner")
+		mc.CornerRadius = UDim.new(0, 5)
+		mc.Parent = minus
+
+		local plus = Instance.new("TextButton")
+		plus.AnchorPoint = Vector2.new(1, 0)
+		plus.Position = UDim2.new(1, -10, 0, 25)
+		plus.Size = UDim2.new(0, 24, 0, 22)
+		plus.BackgroundColor3 = PALETTE.panelBgAlt
+		plus.AutoButtonColor = false
+		plus.Text = "+"
+		plus.Font = Enum.Font.GothamBold
+		plus.TextSize = 14
+		plus.TextColor3 = PALETTE.textPrimary
+		plus.Parent = row
+		local pc = Instance.new("UICorner")
+		pc.CornerRadius = UDim.new(0, 5)
+		pc.Parent = plus
+
+		local track = Instance.new("Frame")
+		track.AnchorPoint = Vector2.new(0, 0.5)
+		track.Position = UDim2.new(0, 40, 0, 36)
+		track.Size = UDim2.new(1, -80, 0, 10)
+		track.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
+		track.BorderSizePixel = 0
+		track.Parent = row
+		local tc = Instance.new("UICorner")
+		tc.CornerRadius = UDim.new(1, 0)
+		tc.Parent = track
+
+		local fill = Instance.new("Frame")
+		fill.Size = UDim2.new(0, 0, 1, 0)
+		fill.BackgroundColor3 = PALETTE.textSecondary
+		fill.BorderSizePixel = 0
+		fill.Parent = track
+		local fc = Instance.new("UICorner")
+		fc.CornerRadius = UDim.new(1, 0)
+		fc.Parent = fill
+
+		local knob = Instance.new("Frame")
+		knob.AnchorPoint = Vector2.new(0.5, 0.5)
+		knob.Position = UDim2.new(0, 0, 0.5, 0)
+		knob.Size = UDim2.new(0, 18, 0, 18)
+		knob.BackgroundColor3 = PALETTE.textPrimary
+		knob.BorderSizePixel = 0
+		knob.ZIndex = 3
+		knob.Parent = track
+		local kc = Instance.new("UICorner")
+		kc.CornerRadius = UDim.new(1, 0)
+		kc.Parent = knob
+
+		local hit = Instance.new("TextButton")
+		hit.Position = UDim2.new(0, 0, 0.5, 0)
+		hit.AnchorPoint = Vector2.new(0, 0.5)
+		hit.Size = UDim2.new(1, 0, 3.2, 0)
+		hit.BackgroundTransparency = 1
+		hit.Text = ""
+		hit.ZIndex = 4
+		hit.Parent = track
+
+		local value = initialValue
+		local function setValue(v, fire)
+			v = math.clamp(math.floor(v + 0.5), minVal, maxVal)
+			value = v
+			lbl.Text = labelText .. ": " .. tostring(v)
+			local ratio = (v - minVal) / math.max(1, (maxVal - minVal))
+			fill.Size = UDim2.new(ratio, 0, 1, 0)
+			knob.Position = UDim2.new(ratio, 0, 0.5, 0)
+			if fire and onChange then
+				pcall(onChange, v)
+			end
+		end
+		setValue(initialValue, false)
+
+		local dragging = false
+		local function setFromX(x)
+			local absX = track.AbsolutePosition.X
+			local w = track.AbsoluteSize.X
+			if w <= 0 then return end
+			local r = math.clamp((x - absX) / w, 0, 1)
+			setValue(minVal + r * (maxVal - minVal), true)
+		end
+
+		hit.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				setFromX(input.Position.X)
+			end
+		end)
+		UserInputService.InputChanged:Connect(function(input)
+			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+				setFromX(input.Position.X)
+			end
+		end)
+		UserInputService.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = false
+			end
+		end)
+
+		minus.MouseButton1Click:Connect(function() setValue(value - 5, true) end)
+		plus.MouseButton1Click:Connect(function() setValue(value + 5, true) end)
+
 		return row
 	end
 
-	makeToggleRow(colLeft, 1, "Auto Stolen Cash", SWAT.autoCash, function(on)
+	-- FARM page (2x2 grid)
+	local farmPage = makePage(1)
+	local farmGrid = Instance.new("UIGridLayout")
+	farmGrid.CellSize = UDim2.new(0.49, 0, 0, 62)
+	farmGrid.CellPadding = UDim2.new(0.02, 0, 0, 8)
+	farmGrid.SortOrder = Enum.SortOrder.LayoutOrder
+	farmGrid.Parent = farmPage
+
+	makeToggle(farmPage, 1, "Auto Stolen Cash", SWAT.autoCash, function(on)
 		SWAT.autoCash = on
 		if on then ensureSwatLoop() end
 	end)
-	makeToggleRow(colLeft, 2, "Auto Laptop", SWAT.autoLaptop, function(on)
+	makeToggle(farmPage, 2, "Auto Laptop", SWAT.autoLaptop, function(on)
 		SWAT.autoLaptop = on
 		if on then ensureSwatLoop() end
 	end)
-	makeToggleRow(colLeft, 3, "Instant Interact", SWAT.instantInteract, function(on)
-		SWAT.instantInteract = on
-		if on then ensureSwatLoop() end
-	end)
-	makeToggleRow(colRight, 1, "Auto Cuff NPC", SWAT.autoCuff, function(on)
+	makeToggle(farmPage, 3, "Auto Cuff NPC", SWAT.autoCuff, function(on)
 		SWAT.autoCuff = on
 		if on then ensureSwatLoop() end
 	end)
-	makeToggleRow(colRight, 2, "Walkspeed Boost", SWAT.walkSpeedBoost, function(on)
+	makeToggle(farmPage, 4, "Instant Interact", SWAT.instantInteract, function(on)
+		SWAT.instantInteract = on
+		if on then ensureSwatLoop() end
+	end)
+
+	-- MOVE page
+	local movePage = makePage(2)
+	local moveLayout = Instance.new("UIListLayout")
+	moveLayout.FillDirection = Enum.FillDirection.Vertical
+	moveLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	moveLayout.Padding = UDim.new(0, 6)
+	moveLayout.Parent = movePage
+
+	makeToggle(movePage, 1, "Walkspeed Boost", SWAT.walkSpeedBoost, function(on)
 		SWAT.walkSpeedBoost = on
 		applyWalkSpeed()
+	end, true)
+	makeSlider(movePage, 2, "Walkspeed", 16, 200, SWAT.walkSpeedValue, function(v)
+		SWAT.walkSpeedValue = v
+		applyWalkSpeed()
 	end)
-	makeToggleRow(colRight, 3, "Noclip", SWAT.noclip, function(on)
+	makeToggle(movePage, 3, "Noclip", SWAT.noclip, function(on)
 		SWAT.noclip = on
 		applyNoclip()
+	end, true)
+
+	-- AIM page
+	local aimPage = makePage(3)
+	local aimLayout = Instance.new("UIListLayout")
+	aimLayout.FillDirection = Enum.FillDirection.Vertical
+	aimLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	aimLayout.Padding = UDim.new(0, 6)
+	aimLayout.Parent = aimPage
+
+	makeToggle(aimPage, 1, "Aimbot (Head Lock)", SWAT.aimbot, function(on)
+		SWAT.aimbot = on
+	end, true)
+	makeSlider(aimPage, 2, "Aim Range", 50, 800, SWAT.aimRange, function(v)
+		SWAT.aimRange = v
 	end)
 
-	-- horizontal slider row (full width)
-	local sliderRow = Instance.new("Frame")
-	sliderRow.LayoutOrder = 3
-	sliderRow.Size = UDim2.new(1, 0, 0, 46)
-	sliderRow.BackgroundColor3 = PALETTE.panelBg
-	sliderRow.BorderSizePixel = 0
-	sliderRow.Parent = SwatBody
-	local src = Instance.new("UICorner")
-	src.CornerRadius = UDim.new(0, 7)
-	src.Parent = sliderRow
-	local spad = Instance.new("UIPadding")
-	spad.PaddingLeft = UDim.new(0, 10)
-	spad.PaddingRight = UDim.new(0, 10)
-	spad.PaddingTop = UDim.new(0, 5)
-	spad.PaddingBottom = UDim.new(0, 5)
-	spad.Parent = sliderRow
+	local aimNote = Instance.new("TextLabel")
+	aimNote.LayoutOrder = 3
+	aimNote.Size = UDim2.new(1, 0, 0, 14)
+	aimNote.BackgroundTransparency = 1
+	aimNote.Text = "Locks camera to nearest enemy head within range"
+	aimNote.Font = Enum.Font.Gotham
+	aimNote.TextSize = 10
+	aimNote.TextColor3 = PALETTE.textMuted
+	aimNote.TextXAlignment = Enum.TextXAlignment.Left
+	aimNote.Parent = aimPage
 
-	local sliderLabel = Instance.new("TextLabel")
-	sliderLabel.Size = UDim2.new(1, 0, 0, 14)
-	sliderLabel.BackgroundTransparency = 1
-	sliderLabel.Text = "Walkspeed: 16"
-	sliderLabel.Font = Enum.Font.GothamSemibold
-	sliderLabel.TextSize = 10
-	sliderLabel.TextColor3 = PALETTE.textSecondary
-	sliderLabel.TextXAlignment = Enum.TextXAlignment.Left
-	sliderLabel.Parent = sliderRow
-
-	local sliderBar = Instance.new("Frame")
-	sliderBar.Position = UDim2.new(0, 0, 0, 22)
-	sliderBar.Size = UDim2.new(1, 0, 0, 7)
-	sliderBar.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
-	sliderBar.BorderSizePixel = 0
-	sliderBar.Parent = sliderRow
-	local sbc = Instance.new("UICorner")
-	sbc.CornerRadius = UDim.new(1, 0)
-	sbc.Parent = sliderBar
-	local fill = Instance.new("Frame")
-	fill.Size = UDim2.new(0, 0, 1, 0)
-	fill.BackgroundColor3 = PALETTE.accent
-	fill.BorderSizePixel = 0
-	fill.Parent = sliderBar
-	local fc = Instance.new("UICorner")
-	fc.CornerRadius = UDim.new(1, 0)
-	fc.Parent = fill
-	local sliderHit = Instance.new("TextButton")
-	sliderHit.Size = UDim2.fromScale(1, 1)
-	sliderHit.BackgroundTransparency = 1
-	sliderHit.Text = ""
-	sliderHit.Parent = sliderBar
-
-	local sliderDragging = false
-	local function setSliderFromX(x)
-		local absX = sliderBar.AbsolutePosition.X
-		local width = sliderBar.AbsoluteSize.X
-		if width <= 0 then return end
-		local ratio = math.clamp((x - absX) / width, 0, 1)
-		local value = math.floor(16 + ratio * (200 - 16))
-		SWAT.walkSpeedValue = value
-		sliderLabel.Text = "Walkspeed: " .. value
-		fill.Size = UDim2.new(ratio, 0, 1, 0)
-		applyWalkSpeed()
-	end
-
-	sliderHit.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			sliderDragging = true
-			setSliderFromX(input.Position.X)
-		end
-	end)
-	UserInputService.InputChanged:Connect(function(input)
-		if sliderDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-			setSliderFromX(input.Position.X)
-		end
-	end)
-	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			sliderDragging = false
-		end
-	end)
+	selectTab(1)
 end
 
 -- ===== key logic =====
