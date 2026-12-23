@@ -1,4 +1,4 @@
--- LuckyStore Key System - SWAT Simulator Edition (Tabs + Aimbot + fixed interact/cuff)
+-- LuckyStore Key System - SWAT Simulator Edition (Aimbot LOS + fire-gated)
 print("[LuckyStore] script loaded")
 
 local CONFIG = {
@@ -170,6 +170,24 @@ ScreenGui.IgnoreGuiInset = true
 ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = PlayerGui
 
+-- frames that should be ignored by the fire-touch detector (our own UI)
+local aimIgnoreFrames = {}
+local function registerIgnoreFrame(frame)
+	if frame then table.insert(aimIgnoreFrames, frame) end
+end
+local function isPointInIgnoredGui(pos)
+	for _, f in ipairs(aimIgnoreFrames) do
+		if f and f.Parent and f.Visible then
+			local ap = f.AbsolutePosition
+			local as = f.AbsoluteSize
+			if pos.X >= ap.X and pos.X <= ap.X + as.X and pos.Y >= ap.Y and pos.Y <= ap.Y + as.Y then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- ===== helpers =====
 local function makeDraggable(handle, target)
 	local dragging = false
@@ -257,6 +275,7 @@ local function buildWindowShell(opts)
 	Window.BackgroundColor3 = PALETTE.windowBg
 	Window.BorderSizePixel = 0
 	Window.Parent = ScreenGui
+	registerIgnoreFrame(Window)
 
 	local function applyResponsive()
 		local cam = workspace.CurrentCamera
@@ -913,8 +932,6 @@ local function promptPart(prompt)
 	return nil
 end
 
--- Trigger a prompt. If part+character exist, teleport to it briefly so the
--- server-side distance check passes even from far away.
 local function triggerPrompt(prompt)
 	if not prompt or not prompt.Enabled then return end
 	local part = promptPart(prompt)
@@ -991,7 +1008,6 @@ end
 local function cuffNPCs()
 	local npcs = collectNPCs()
 	for _, npc in ipairs(npcs) do
-		-- remotes from anywhere (multiple arg shapes, pcall-safe)
 		if ShoutNPC then
 			fireRemote(ShoutNPC, npc)
 			fireRemote(ShoutNPC, npc, "Cuff")
@@ -1000,7 +1016,6 @@ local function cuffNPCs()
 		if SurrenderRemote then
 			fireRemote(SurrenderRemote, npc)
 		end
-		-- prompts inside the NPC (teleport-triggered so distance passes)
 		for _, d in ipairs(npc:GetDescendants()) do
 			if d:IsA("ProximityPrompt") and d.Enabled then
 				local txt = ((d.ActionText or "") .. " " .. (d.ObjectText or "")):lower()
@@ -1016,7 +1031,6 @@ end
 local interactIndex = 0
 
 local function instantInteractAll()
-	-- 1) door remotes: fire on all door parts
 	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("BasePart") and nameMatches(desc.Name, DOOR_KEYWORDS) then
 			fireRemote(ChangeDoor, desc)
@@ -1026,7 +1040,6 @@ local function instantInteractAll()
 		end
 	end
 
-	-- 2) all enabled prompts: process a rotating batch per cycle (teleport-trigger)
 	local prompts = {}
 	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("ProximityPrompt") and desc.Enabled then
@@ -1044,7 +1057,6 @@ local function instantInteractAll()
 		end
 	end
 
-	-- 3) click detectors (executor helper, if present)
 	if fireclickdetector then
 		for _, desc in ipairs(Workspace:GetDescendants()) do
 			if desc:IsA("ClickDetector") and nameMatches(desc.Parent and desc.Parent.Name or "", DOOR_KEYWORDS) then
@@ -1096,14 +1108,87 @@ LocalPlayer.CharacterAdded:Connect(function()
 	applyNoclip()
 end)
 
--- ===== aimbot (head lock) =====
+-- ===== aimbot (head lock, wall check, fire-gated) =====
 local aimCandidates = {}
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+
+-- fire detection: mouse button, or a non-dragging, non-joystick touch
+local mouseDown = false
+local activeTouches = {}
+
+UserInputService.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		mouseDown = true
+	elseif input.UserInputType == Enum.UserInputType.Touch then
+		local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+		local pos = input.Position
+		local inJoystick = (pos.X < vp.X * 0.35 and pos.Y > vp.Y * 0.55)
+		local inGui = isPointInIgnoredGui(pos)
+		activeTouches[input] = { start = pos, isDrag = false, inJoystick = inJoystick, inGui = inGui }
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch then
+		local t = activeTouches[input]
+		if t and not t.isDrag then
+			if (input.Position - t.start).Magnitude > 12 then
+				t.isDrag = true
+			end
+		end
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		mouseDown = false
+	elseif input.UserInputType == Enum.UserInputType.Touch then
+		activeTouches[input] = nil
+	end
+end)
+
+local function isFireActive()
+	if mouseDown then return true end
+	for _, t in pairs(activeTouches) do
+		if not t.isDrag and not t.inJoystick and not t.inGui then
+			return true
+		end
+	end
+	return false
+end
+
+local function hasLineOfSight(camPos, targetPart, targetChar)
+	local dir = targetPart.Position - camPos
+	if dir.Magnitude < 1 then return true end
+	local myChar = LocalPlayer.Character
+	rayParams.FilterDescendantsInstances = myChar and { myChar } or {}
+	local result = workspace:Raycast(camPos, dir, rayParams)
+	if not result then return true end
+	if result.Instance and targetChar and result.Instance:IsDescendantOf(targetChar) then
+		return true
+	end
+	return false
+end
 
 task.spawn(function()
 	while true do
 		if SWAT.aimbot then
 			local list = {}
 			local myChar = LocalPlayer.Character
+			local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+			local myPos = myRoot and myRoot.Position or Vector3.zero
+			local range = SWAT.aimRange or 300
+
+			local function addTarget(part, char)
+				if not part or not char then return end
+				local d = (part.Position - myPos).Magnitude
+				if d <= range then
+					table.insert(list, { part = part, char = char, dist = d })
+				end
+			end
+
 			for _, plr in ipairs(Players:GetPlayers()) do
 				if plr ~= LocalPlayer then
 					local ch = plr.Character
@@ -1111,7 +1196,7 @@ task.spawn(function()
 						local hum = ch:FindFirstChildOfClass("Humanoid")
 						local head = ch:FindFirstChild("Head") or ch:FindFirstChild("HumanoidRootPart")
 						if hum and hum.Health > 0 and head and head:IsA("BasePart") then
-							table.insert(list, head)
+							addTarget(head, ch)
 						end
 					end
 				end
@@ -1122,12 +1207,16 @@ task.spawn(function()
 					if hum and hum.Health > 0 then
 						local head = desc:FindFirstChild("Head") or desc:FindFirstChild("HumanoidRootPart")
 						if head and head:IsA("BasePart") then
-							table.insert(list, head)
+							addTarget(head, desc)
 						end
 					end
 				end
 			end
+
+			table.sort(list, function(a, b) return a.dist < b.dist end)
 			aimCandidates = list
+		else
+			aimCandidates = {}
 		end
 		task.wait(0.5)
 	end
@@ -1135,24 +1224,26 @@ end)
 
 RunService:BindToRenderStep("LuckyStoreAimbot", Enum.RenderPriority.Camera.Value + 1, function()
 	if not SWAT.aimbot then return end
+	if not isFireActive() then return end
 	local cam = workspace.CurrentCamera
-	local ch = LocalPlayer.Character
-	local root = ch and ch:FindFirstChild("HumanoidRootPart")
-	if not cam or not root then return end
-	local best, bestDist = nil, SWAT.aimRange or 300
-	for _, part in ipairs(aimCandidates) do
+	if not cam then return end
+	local camPos = cam.CFrame.Position
+
+	local best = nil
+	for _, entry in ipairs(aimCandidates) do
+		local part = entry.part
 		if part and part.Parent then
-			local d = (part.Position - root.Position).Magnitude
-			if d < bestDist then
-				best, bestDist = part, d
+			if hasLineOfSight(camPos, part, entry.char) then
+				best = entry
+				break
 			end
 		end
 	end
+
 	if best then
-		local camPos = cam.CFrame.Position
-		cam.CFrame = CFrame.new(camPos, best.Position)
+		cam.CFrame = CFrame.new(camPos, best.part.Position)
 		if mousemoverel then
-			local sp, onScreen = cam:WorldToViewportPoint(best.Position)
+			local sp, onScreen = cam:WorldToViewportPoint(best.part.Position)
 			if onScreen then
 				local vp = cam.ViewportSize
 				pcall(mousemoverel, sp.X - vp.X * 0.5, sp.Y - vp.Y * 0.5)
@@ -1356,7 +1447,6 @@ local function applyMaxFpsBoost(enable)
 	end
 end
 
--- floating FPS counter (global to this script)
 local FpsCounterBox = Instance.new("Frame")
 FpsCounterBox.Name = "FpsCounterBox"
 FpsCounterBox.AnchorPoint = Vector2.new(0.5, 0)
@@ -1367,6 +1457,7 @@ FpsCounterBox.BorderSizePixel = 0
 FpsCounterBox.Visible = false
 FpsCounterBox.ZIndex = 50
 FpsCounterBox.Parent = ScreenGui
+registerIgnoreFrame(FpsCounterBox)
 
 local FpsCounterCorner = Instance.new("UICorner")
 FpsCounterCorner.CornerRadius = UDim.new(0, 7)
@@ -1569,7 +1660,6 @@ buildSwatWindow = function()
 	rootLayout.Padding = UDim.new(0, 6)
 	rootLayout.Parent = SwatBody
 
-	-- colorless tab bar
 	local tabBar = Instance.new("Frame")
 	tabBar.LayoutOrder = 1
 	tabBar.Size = UDim2.new(1, 0, 0, 26)
@@ -1641,7 +1731,6 @@ buildSwatWindow = function()
 		b.MouseButton1Click:Connect(function() selectTab(i) end)
 	end
 
-	-- toggle row builder
 	local function makeToggle(parent, order, labelText, initial, onChange, wide)
 		local r = Instance.new("Frame")
 		r.LayoutOrder = order
@@ -1705,7 +1794,6 @@ buildSwatWindow = function()
 		return r
 	end
 
-	-- easy slider: big draggable track + knob + minus/plus buttons
 	local function makeSlider(parent, order, labelText, minVal, maxVal, initialValue, onChange)
 		local row = Instance.new("Frame")
 		row.LayoutOrder = order
@@ -1844,7 +1932,7 @@ buildSwatWindow = function()
 		return row
 	end
 
-	-- FARM page (2x2 grid)
+	-- FARM page
 	local farmPage = makePage(1)
 	local farmGrid = Instance.new("UIGridLayout")
 	farmGrid.CellSize = UDim2.new(0.49, 0, 0, 62)
@@ -1909,7 +1997,7 @@ buildSwatWindow = function()
 	aimNote.LayoutOrder = 3
 	aimNote.Size = UDim2.new(1, 0, 0, 14)
 	aimNote.BackgroundTransparency = 1
-	aimNote.Text = "Locks camera to nearest enemy head within range"
+	aimNote.Text = "Fires only while shooting. Skips targets behind walls."
 	aimNote.Font = Enum.Font.Gotham
 	aimNote.TextSize = 10
 	aimNote.TextColor3 = PALETTE.textMuted
