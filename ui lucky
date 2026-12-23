@@ -1,5 +1,4 @@
--- LuckyStore Key System - SWAT Simulator Edition (No Recoil + Auto Reload + one-tap Instant Interact)
-print("[LuckyStore] script loaded")
+print("[LuckyStore] loaded")
 
 local CONFIG = {
 	STORE_NAME = "LuckyStore",
@@ -21,7 +20,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- ===== persistent activation =====
 local ACTIVATION_FILE = "LuckyStore_activations.json"
 local hasFileIO = (writefile ~= nil and readfile ~= nil and isfile ~= nil)
 
@@ -51,13 +49,12 @@ local function getOrCreateActivationTime(keyName)
 	return SCRIPT_START_TIME
 end
 
--- ===== palette =====
 local PALETTE = {
-	windowBg = Color3.fromRGB(15, 15, 18),
-	titleBarBg = Color3.fromRGB(19, 19, 23),
-	panelBg = Color3.fromRGB(22, 22, 26),
-	panelBgAlt = Color3.fromRGB(26, 26, 31),
-	inputBg = Color3.fromRGB(24, 24, 28),
+	windowBg = Color3.fromRGB(16, 16, 20),
+	titleBarBg = Color3.fromRGB(20, 20, 26),
+	panelBg = Color3.fromRGB(23, 23, 29),
+	panelBgAlt = Color3.fromRGB(28, 28, 35),
+	inputBg = Color3.fromRGB(24, 24, 30),
 	textPrimary = Color3.fromRGB(230, 230, 236),
 	textSecondary = Color3.fromRGB(150, 150, 158),
 	textMuted = Color3.fromRGB(120, 120, 130),
@@ -66,7 +63,6 @@ local PALETTE = {
 	danger = Color3.fromRGB(215, 95, 95),
 }
 
--- ===== http =====
 local function httpGetUrl(url)
 	if syn and syn.request then
 		local ok, res = pcall(syn.request, { Url = url, Method = "GET" })
@@ -117,7 +113,6 @@ local function getPlatformLabel()
 	return "PC"
 end
 
--- ===== remote config =====
 local RemoteConfig = {}
 
 function RemoteConfig.fetch()
@@ -158,7 +153,6 @@ function RemoteConfig.validateKey(config, inputKey)
 	return false, "not_found", nil, nil
 end
 
--- ===== root gui =====
 local oldGui = PlayerGui:FindFirstChild("LuckyStore_ScreenGui")
 if oldGui then oldGui:Destroy() end
 
@@ -170,13 +164,12 @@ ScreenGui.IgnoreGuiInset = true
 ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = PlayerGui
 
--- frames that should be ignored by the fire detector
-local aimIgnoreFrames = {}
-local function registerIgnoreFrame(frame)
-	if frame then table.insert(aimIgnoreFrames, frame) end
+local ignoreFrames = {}
+local function registerIgnore(f)
+	if f then table.insert(ignoreFrames, f) end
 end
 local function isPointInIgnoredGui(pos)
-	for _, f in ipairs(aimIgnoreFrames) do
+	for _, f in ipairs(ignoreFrames) do
 		if f and f.Parent and f.Visible then
 			local ap = f.AbsolutePosition
 			local as = f.AbsoluteSize
@@ -188,7 +181,6 @@ local function isPointInIgnoredGui(pos)
 	return false
 end
 
--- ===== helpers =====
 local function makeDraggable(handle, target)
 	local dragging = false
 	local dragStart, startPos
@@ -261,7 +253,6 @@ local function buildMark(parent, sizePx, accentOn)
 	return badge
 end
 
--- draws colorless vector icons for tabs
 local function makeTabIcon(kind, sizePx, color)
 	local container = Instance.new("Frame")
 	container.Size = UDim2.new(0, sizePx, 0, sizePx)
@@ -270,29 +261,29 @@ local function makeTabIcon(kind, sizePx, color)
 	container.Position = UDim2.new(0.5, 0, 0, 3)
 
 	if kind == "farm" then
-		local s = math.floor(sizePx * 0.42)
-		local gap = math.floor(sizePx * 0.16)
+		local s = math.max(2, math.floor(sizePx * 0.42))
+		local gap = math.max(1, math.floor(sizePx * 0.16))
+		local offset = math.floor((sizePx - (2 * s + gap)) * 0.5)
 		for i = 0, 1 do
 			for j = 0, 1 do
 				local sq = Instance.new("Frame")
 				sq.Size = UDim2.new(0, s, 0, s)
-				sq.Position = UDim2.new(0, i * (s + gap) + math.floor((sizePx - (2 * s + gap)) * 0.5), 0, j * (s + gap))
+				sq.Position = UDim2.new(0, i * (s + gap) + offset, 0, j * (s + gap) + offset)
 				sq.BackgroundColor3 = color
 				sq.BorderSizePixel = 0
 				sq.Parent = container
 			end
 		end
 	elseif kind == "move" then
-		local barW = math.floor(sizePx * 0.55)
-		for _, spec in ipairs({
-			{ y = 0.34, rot = 45 },
-			{ y = 0.66, rot = -45 },
-		}) do
+		local barW = math.max(4, math.floor(sizePx * 0.55))
+		local rotations = { 45, -45 }
+		local ys = { 0.34, 0.66 }
+		for k = 1, 2 do
 			local bar = Instance.new("Frame")
 			bar.AnchorPoint = Vector2.new(0.5, 0.5)
-			bar.Position = UDim2.fromScale(0.56, spec.y)
+			bar.Position = UDim2.fromScale(0.56, ys[k])
 			bar.Size = UDim2.new(0, barW, 0, 2)
-			bar.Rotation = spec.rot
+			bar.Rotation = rotations[k]
 			bar.BackgroundColor3 = color
 			bar.BorderSizePixel = 0
 			bar.Parent = container
@@ -338,10 +329,14 @@ local function buildWindowShell(opts)
 	Window.Position = UDim2.fromScale(0.5, 0.5)
 	Window.Size = UDim2.new(0, width, 0, height)
 	Window.BackgroundColor3 = PALETTE.windowBg
-	Window.BackgroundTransparency = 0.12
 	Window.BorderSizePixel = 0
 	Window.Parent = ScreenGui
-	registerIgnoreFrame(Window)
+	registerIgnore(Window)
+
+	local bgGradient = Instance.new("UIGradient")
+	bgGradient.Color = ColorSequence.new(Color3.fromRGB(28, 28, 36), Color3.fromRGB(11, 11, 15))
+	bgGradient.Rotation = 90
+	bgGradient.Parent = Window
 
 	local function applyResponsive()
 		local cam = workspace.CurrentCamera
@@ -367,50 +362,45 @@ local function buildWindowShell(opts)
 	ws.Thickness = 1
 	ws.Parent = Window
 
-	-- large translucent LS watermark as the background (instead of flat black)
-	local watermark = Instance.new("Frame")
-	watermark.Name = "Watermark"
-	watermark.AnchorPoint = Vector2.new(0.5, 0.5)
-	watermark.Position = UDim2.fromScale(0.5, 0.5)
-	watermark.Size = UDim2.new(0.8, 0, 0.78, 0)
-	watermark.BackgroundTransparency = 1
-	watermark.ZIndex = 1
-	watermark.Parent = Window
-
-	local wmText = Instance.new("TextLabel")
-	wmText.Size = UDim2.new(1, 0, 1, 0)
-	wmText.BackgroundTransparency = 1
-	wmText.Text = "LS"
-	wmText.Font = Enum.Font.GothamBlack
-	wmText.TextScaled = true
-	wmText.TextColor3 = PALETTE.textPrimary
-	wmText.TextTransparency = 0.93
-	wmText.ZIndex = 1
-	wmText.Parent = watermark
-
-	local wmBar = Instance.new("Frame")
-	wmBar.AnchorPoint = Vector2.new(0.5, 1)
-	wmBar.Position = UDim2.new(0.5, 0, 1, -2)
-	wmBar.Size = UDim2.new(0.22, 0, 0, 3)
-	wmBar.BackgroundColor3 = PALETTE.accent
-	wmBar.BackgroundTransparency = 0.82
-	wmBar.BorderSizePixel = 0
-	wmBar.ZIndex = 1
-	wmBar.Parent = watermark
-	local wmCorner = Instance.new("UICorner")
-	wmCorner.CornerRadius = UDim.new(1, 0)
-	wmCorner.Parent = wmBar
-
 	local TitleBar = Instance.new("Frame")
 	TitleBar.Name = "TitleBar"
 	TitleBar.Size = UDim2.new(1, 0, 0, 38)
 	TitleBar.BackgroundColor3 = PALETTE.titleBarBg
+	TitleBar.BackgroundTransparency = 0.15
 	TitleBar.BorderSizePixel = 0
 	TitleBar.Parent = Window
 
 	local tc = Instance.new("UICorner")
 	tc.CornerRadius = UDim.new(0, 12)
 	tc.Parent = TitleBar
+
+	local tbg = Instance.new("UIGradient")
+	tbg.Color = ColorSequence.new(Color3.fromRGB(34, 34, 44), Color3.fromRGB(20, 20, 26))
+	tbg.Rotation = 90
+	tbg.Parent = TitleBar
+
+	local titleAccent = Instance.new("Frame")
+	titleAccent.Name = "AccentLine"
+	titleAccent.AnchorPoint = Vector2.new(0, 1)
+	titleAccent.Position = UDim2.new(0, 0, 1, 0)
+	titleAccent.Size = UDim2.new(1, 0, 0, 1)
+	titleAccent.BackgroundColor3 = PALETTE.accent
+	titleAccent.BackgroundTransparency = 0.65
+	titleAccent.BorderSizePixel = 0
+	titleAccent.Parent = TitleBar
+
+	local ag = Instance.new("UIGradient")
+	ag.Color = ColorSequence.new(
+		Color3.fromRGB(196, 158, 76),
+		Color3.fromRGB(30, 30, 40),
+		Color3.fromRGB(196, 158, 76)
+	)
+	ag.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0.2),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	ag.Parent = titleAccent
 
 	local logoHolder = Instance.new("Frame")
 	logoHolder.AnchorPoint = Vector2.new(0, 0.5)
@@ -439,6 +429,7 @@ local function buildWindowShell(opts)
 		btn.Position = UDim2.new(1, posX, 0.5, 0)
 		btn.Size = UDim2.new(0, 24, 0, 24)
 		btn.BackgroundColor3 = PALETTE.panelBg
+		btn.BackgroundTransparency = 0.3
 		btn.AutoButtonColor = false
 		btn.Text = ""
 		btn.Parent = TitleBar
@@ -497,34 +488,32 @@ local function buildWindowShell(opts)
 	FloatingBtn.Parent = FloatingIcon
 	buildMark(FloatingBtn, 40, opts.accentTitle)
 
-	do
-		local dragging, moved = false, false
-		local dragStart, startPos
-		FloatingBtn.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-				dragging = true
-				moved = false
-				dragStart = input.Position
-				startPos = FloatingIcon.Position
-				input.Changed:Connect(function()
-					if input.UserInputState == Enum.UserInputState.End then dragging = false end
-				end)
-			end
-		end)
-		FloatingBtn.InputChanged:Connect(function(input)
-			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-				local delta = input.Position - dragStart
-				if delta.Magnitude > 4 then moved = true end
-				FloatingIcon.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-			end
-		end)
-		FloatingBtn.MouseButton1Click:Connect(function()
-			if not moved then
-				Window.Visible = true
-				FloatingIcon.Visible = false
-			end
-		end)
-	end
+	local dragging, moved = false, false
+	local dragStart, startPos
+	FloatingBtn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			moved = false
+			dragStart = input.Position
+			startPos = FloatingIcon.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then dragging = false end
+			end)
+		end
+	end)
+	FloatingBtn.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			if delta.Magnitude > 4 then moved = true end
+			FloatingIcon.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end)
+	FloatingBtn.MouseButton1Click:Connect(function()
+		if not moved then
+			Window.Visible = true
+			FloatingIcon.Visible = false
+		end
+	end)
 
 	minimizeBtn.MouseButton1Click:Connect(function()
 		Window.Visible = false
@@ -628,7 +617,6 @@ local function buildWindowShell(opts)
 	return Window, Body, FloatingIcon
 end
 
--- ===== window 1: key system =====
 local KeyWindow, KeyBody, KeyFloating = buildWindowShell({
 	name = "KeyWindow",
 	title = CONFIG.STORE_NAME,
@@ -636,26 +624,25 @@ local KeyWindow, KeyBody, KeyFloating = buildWindowShell({
 	height = 226,
 })
 
-local TabBar = Instance.new("Frame")
-TabBar.Size = UDim2.new(1, 0, 0, 26)
-TabBar.BackgroundTransparency = 1
-TabBar.Parent = KeyBody
+local KeyTabBar = Instance.new("Frame")
+KeyTabBar.Size = UDim2.new(1, 0, 0, 26)
+KeyTabBar.BackgroundTransparency = 1
+KeyTabBar.Parent = KeyBody
 
-local tabPad = Instance.new("UIPadding")
-tabPad.PaddingLeft = UDim.new(0, 16)
-tabPad.PaddingRight = UDim.new(0, 16)
-tabPad.PaddingTop = UDim.new(0, 5)
-tabPad.Parent = TabBar
+local ktbPad = Instance.new("UIPadding")
+ktbPad.PaddingLeft = UDim.new(0, 16)
+ktbPad.PaddingRight = UDim.new(0, 16)
+ktbPad.PaddingTop = UDim.new(0, 5)
+ktbPad.Parent = KeyTabBar
 
-local tabLayout = Instance.new("UIListLayout")
-tabLayout.FillDirection = Enum.FillDirection.Horizontal
-tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
-tabLayout.Padding = UDim.new(0, 5)
-tabLayout.Parent = TabBar
+local ktbLayout = Instance.new("UIListLayout")
+ktbLayout.FillDirection = Enum.FillDirection.Horizontal
+ktbLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ktbLayout.Padding = UDim.new(0, 5)
+ktbLayout.Parent = KeyTabBar
 
-local function tabBtn(name, text, order)
+local function makeTabButton(parent, text, order)
 	local b = Instance.new("TextButton")
-	b.Name = name
 	b.LayoutOrder = order
 	b.Size = UDim2.new(0, 62, 1, 0)
 	b.BackgroundColor3 = PALETTE.panelBg
@@ -664,17 +651,17 @@ local function tabBtn(name, text, order)
 	b.Font = Enum.Font.GothamSemibold
 	b.TextSize = 10
 	b.TextColor3 = PALETTE.textSecondary
-	b.Parent = TabBar
+	b.Parent = parent
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, 6)
 	c.Parent = b
 	return b
 end
 
-local KeyTab = tabBtn("KeyTabButton", "KEY", 1)
-local InfoTab = tabBtn("InfoTabButton", "INFO", 2)
+local KeyTab = makeTabButton(KeyTabBar, "KEY", 1)
+local InfoTab = makeTabButton(KeyTabBar, "INFO", 2)
 
-local function setActiveTab(active)
+local function setActiveKeyTab(active)
 	for _, b in ipairs({ KeyTab, InfoTab }) do
 		if b == active then
 			TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBgAlt }):Play()
@@ -686,31 +673,31 @@ local function setActiveTab(active)
 	end
 end
 
-local ContentHolder = Instance.new("Frame")
-ContentHolder.Size = UDim2.new(1, 0, 1, -26)
-ContentHolder.Position = UDim2.new(0, 0, 0, 26)
-ContentHolder.BackgroundTransparency = 1
-ContentHolder.Parent = KeyBody
+local KeyContentHolder = Instance.new("Frame")
+KeyContentHolder.Size = UDim2.new(1, 0, 1, -26)
+KeyContentHolder.Position = UDim2.new(0, 0, 0, 26)
+KeyContentHolder.BackgroundTransparency = 1
+KeyContentHolder.Parent = KeyBody
 
 local KeyPage = Instance.new("Frame")
 KeyPage.Size = UDim2.fromScale(1, 1)
 KeyPage.BackgroundTransparency = 1
 KeyPage.Visible = true
-KeyPage.Parent = ContentHolder
+KeyPage.Parent = KeyContentHolder
 
-local keyPad = Instance.new("UIPadding")
-keyPad.PaddingTop = UDim.new(0, 8)
-keyPad.PaddingBottom = UDim.new(0, 10)
-keyPad.PaddingLeft = UDim.new(0, 16)
-keyPad.PaddingRight = UDim.new(0, 16)
-keyPad.Parent = KeyPage
+local kpPad = Instance.new("UIPadding")
+kpPad.PaddingTop = UDim.new(0, 8)
+kpPad.PaddingBottom = UDim.new(0, 10)
+kpPad.PaddingLeft = UDim.new(0, 16)
+kpPad.PaddingRight = UDim.new(0, 16)
+kpPad.Parent = KeyPage
 
-local keyRow = Instance.new("UIListLayout")
-keyRow.FillDirection = Enum.FillDirection.Horizontal
-keyRow.VerticalAlignment = Enum.VerticalAlignment.Center
-keyRow.SortOrder = Enum.SortOrder.LayoutOrder
-keyRow.Padding = UDim.new(0, 12)
-keyRow.Parent = KeyPage
+local kpRow = Instance.new("UIListLayout")
+kpRow.FillDirection = Enum.FillDirection.Horizontal
+kpRow.VerticalAlignment = Enum.VerticalAlignment.Center
+kpRow.SortOrder = Enum.SortOrder.LayoutOrder
+kpRow.Padding = UDim.new(0, 12)
+kpRow.Parent = KeyPage
 
 local leftCol = Instance.new("Frame")
 leftCol.LayoutOrder = 1
@@ -845,7 +832,7 @@ local InfoPage = Instance.new("Frame")
 InfoPage.Size = UDim2.fromScale(1, 1)
 InfoPage.BackgroundTransparency = 1
 InfoPage.Visible = false
-InfoPage.Parent = ContentHolder
+InfoPage.Parent = KeyContentHolder
 
 local infoPad = Instance.new("UIPadding")
 infoPad.PaddingTop = UDim.new(0, 8)
@@ -908,14 +895,14 @@ expiryValue.Text = "Check a key first"
 KeyTab.MouseButton1Click:Connect(function()
 	KeyPage.Visible = true
 	InfoPage.Visible = false
-	setActiveTab(KeyTab)
+	setActiveKeyTab(KeyTab)
 end)
 InfoTab.MouseButton1Click:Connect(function()
 	KeyPage.Visible = false
 	InfoPage.Visible = true
-	setActiveTab(InfoTab)
+	setActiveKeyTab(InfoTab)
 end)
-setActiveTab(KeyTab)
+setActiveKeyTab(KeyTab)
 
 local activeExpiryUnix = nil
 local hasKicked = false
@@ -949,7 +936,6 @@ task.spawn(function()
 	end
 end)
 
--- ===== remotes =====
 local NETWORK = ReplicatedStorage:FindFirstChild("Network")
 if not NETWORK then
 	local ok, n = pcall(function() return ReplicatedStorage:WaitForChild("Network", 5) end)
@@ -990,7 +976,6 @@ local function fireRemote(remote, ...)
 	end)
 end
 
--- ===== swat module =====
 local SWAT = {
 	autoCash = false,
 	autoLaptop = false,
@@ -1022,13 +1007,11 @@ local function promptMatches(prompt, keywords)
 	return nameMatches(src, keywords)
 end
 
--- Fires a ProximityPrompt from anywhere. Temporarily overrides distance/LOS/hold.
 local function triggerPrompt(prompt)
 	if not prompt or not prompt.Enabled then return end
 	local savedHold = prompt.HoldDuration
 	local savedDist = prompt.MaxActivationDistance
 	local savedLOS = prompt.RequiresLineOfSight
-
 	pcall(function()
 		prompt.HoldDuration = 0
 		prompt.MaxActivationDistance = 9e9
@@ -1037,7 +1020,6 @@ local function triggerPrompt(prompt)
 	pcall(function() prompt:InputHoldBegin() end)
 	task.wait(0.06)
 	pcall(function() prompt:InputHoldEnd() end)
-
 	pcall(function()
 		prompt.HoldDuration = savedHold
 		prompt.MaxActivationDistance = savedDist
@@ -1089,8 +1071,7 @@ local function secureEvidence(keywords)
 end
 
 local function cuffNPCs()
-	local npcs = collectNPCs()
-	for _, npc in ipairs(npcs) do
+	for _, npc in ipairs(collectNPCs()) do
 		if ShoutNPC then
 			fireRemote(ShoutNPC, npc)
 			fireRemote(ShoutNPC, npc, "Cuff")
@@ -1111,9 +1092,7 @@ local function cuffNPCs()
 	triggerPromptsMatching(CUFF_KEYWORDS, 6)
 end
 
--- one-tap: fires every interaction at once
 local function doInstantInteract()
-	-- 1) door remotes
 	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("BasePart") and nameMatches(desc.Name, DOOR_KEYWORDS) then
 			fireRemote(ChangeDoor, desc)
@@ -1122,26 +1101,18 @@ local function doInstantInteract()
 			if ACS_Breach then fireRemote(ACS_Breach, desc) end
 		end
 	end
-
-	-- 2) every enabled prompt in workspace, in parallel
 	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("ProximityPrompt") and desc.Enabled then
 			task.spawn(function() triggerPrompt(desc) end)
 		end
 	end
-
-	-- 3) click detectors
 	if fireclickdetector then
 		for _, desc in ipairs(Workspace:GetDescendants()) do
 			if desc:IsA("ClickDetector") then
-				task.spawn(function()
-					pcall(fireclickdetector, desc)
-				end)
+				task.spawn(function() pcall(fireclickdetector, desc) end)
 			end
 		end
 	end
-
-	-- 4) cuff remotes + evidence remotes
 	task.spawn(cuffNPCs)
 	task.spawn(function()
 		secureEvidence(CASH_KEYWORDS)
@@ -1190,7 +1161,6 @@ LocalPlayer.CharacterAdded:Connect(function()
 	applyNoclip()
 end)
 
--- ===== no recoil + fire detection =====
 local mouseDown = false
 local activeTouches = {}
 local aimInputMoved = false
@@ -1260,12 +1230,10 @@ RunService:BindToRenderStep("LuckyStoreNoRecoil", Enum.RenderPriority.Camera.Val
 	aimInputMoved = false
 end)
 
--- ===== auto reload (fires ACS_Engine.Events.Refil when ammo hits 0) =====
 local lastReload = {}
 
 local function readAmmo(tool)
 	local ammo = nil
-
 	local attrs = tool:GetAttributes()
 	for k, v in pairs(attrs) do
 		if type(v) == "number" and tostring(k):lower():find("ammo") then
@@ -1273,7 +1241,6 @@ local function readAmmo(tool)
 			break
 		end
 	end
-
 	if ammo == nil then
 		for _, d in ipairs(tool:GetDescendants()) do
 			if d:IsA("IntValue") or d:IsA("NumberValue") then
@@ -1293,12 +1260,10 @@ local function readAmmo(tool)
 			end
 		end
 	end
-
 	if ammo == nil then
 		local ok, v = pcall(function() return tool.Ammo end)
 		if ok and type(v) == "number" then ammo = v end
 	end
-
 	return ammo
 end
 
@@ -1328,12 +1293,10 @@ task.spawn(function()
 	end
 end)
 
--- ===== forward declarations =====
 local buildChooserWindow
 local buildFpsBoostWindow
 local buildSwatWindow
 
--- ===== window 2: chooser =====
 buildChooserWindow = function()
 	local ChooserWindow, ChooserBody, ChooserFloating = buildWindowShell({
 		name = "ChooserWindow",
@@ -1444,7 +1407,6 @@ buildChooserWindow = function()
 	end)
 end
 
--- ===== window 3: fps boost + show fps =====
 local savedProperties = {}
 local savedQualityBefore = nil
 local fpsBoostEnabled = false
@@ -1533,7 +1495,7 @@ FpsCounterBox.BorderSizePixel = 0
 FpsCounterBox.Visible = false
 FpsCounterBox.ZIndex = 50
 FpsCounterBox.Parent = ScreenGui
-registerIgnoreFrame(FpsCounterBox)
+registerIgnore(FpsCounterBox)
 
 local FpsCounterCorner = Instance.new("UICorner")
 FpsCounterCorner.CornerRadius = UDim.new(0, 7)
@@ -1702,13 +1664,12 @@ buildFpsBoostWindow = function()
 	statusLbl.Parent = FpsBody
 end
 
--- ===== window 4: swat simulator with colorless icon tabs =====
 buildSwatWindow = function()
 	local SwatWindow, SwatBody = buildWindowShell({
 		name = "SwatWindow",
 		title = CONFIG.STORE_NAME,
 		width = 420,
-		height = 228,
+		height = 232,
 		accentTitle = false,
 		onCloseConfirmed = function()
 			SWAT.autoCash = false
@@ -1736,83 +1697,11 @@ buildSwatWindow = function()
 	rootLayout.Padding = UDim.new(0, 6)
 	rootLayout.Parent = SwatBody
 
-	-- colorless icon tab bar
-	local tabBar = Instance.new("Frame")
-	tabBar.LayoutOrder = 1
-	tabBar.Size = UDim2.new(1, 0, 0, 30)
-	tabBar.BackgroundTransparency = 1
-	tabBar.Parent = SwatBody
-
-	local tabBarLayout = Instance.new("UIListLayout")
-	tabBarLayout.FillDirection = Enum.FillDirection.Horizontal
-	tabBarLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	tabBarLayout.Padding = UDim.new(0, 4)
-	tabBarLayout.Parent = tabBar
-
-	local tabSpecs = {
-		{ kind = "farm", label = "FARM" },
-		{ kind = "move", label = "MOVE" },
-		{ kind = "combat", label = "COMBAT" },
-	}
 	local tabButtons = {}
 	local tabIcons = {}
+	local tabLabels = {}
 	local tabUnderlines = {}
-
-	for i, spec in ipairs(tabSpecs) do
-		local b = Instance.new("TextButton")
-		b.LayoutOrder = i
-		b.Size = UDim2.new(0, 84, 1, 0)
-		b.BackgroundTransparency = 1
-		b.AutoButtonColor = false
-		b.Text = ""
-		b.Parent = tabBar
-
-		local icon = makeTabIcon(spec.kind, 14, PALETTE.textMuted)
-		icon.Parent = b
-
-		local lbl = Instance.new("TextLabel")
-		lbl.AnchorPoint = Vector2.new(0.5, 0)
-		lbl.Position = UDim2.new(0.5, 0, 0, 18)
-		lbl.Size = UDim2.new(1, 0, 0, 10)
-		lbl.BackgroundTransparency = 1
-		lbl.Text = spec.label
-		lbl.Font = Enum.Font.GothamSemibold
-		lbl.TextSize = 8
-		lbl.TextColor3 = PALETTE.textMuted
-		lbl.Parent = b
-
-		local ul = Instance.new("Frame")
-		ul.AnchorPoint = Vector2.new(0.5, 1)
-		ul.Position = UDim2.new(0.5, 0, 1, -1)
-		ul.Size = UDim2.new(0.72, 0, 0, 2)
-		ul.BackgroundColor3 = PALETTE.textPrimary
-		ul.BorderSizePixel = 0
-		ul.Visible = false
-		ul.Parent = b
-
-		tabButtons[i] = b
-		tabIcons[i] = icon
-		tabUnderlines[i] = ul
-		b._label = lbl
-	end
-
-	local pagesHolder = Instance.new("Frame")
-	pagesHolder.LayoutOrder = 2
-	pagesHolder.Size = UDim2.new(1, 0, 0, 132)
-	pagesHolder.BackgroundTransparency = 1
-	pagesHolder.Parent = SwatBody
-
 	local pages = {}
-
-	local function makePage(index)
-		local p = Instance.new("Frame")
-		p.Size = UDim2.fromScale(1, 1)
-		p.BackgroundTransparency = 1
-		p.Visible = false
-		p.Parent = pagesHolder
-		pages[index] = p
-		return p
-	end
 
 	local function recolorIcon(container, color)
 		for _, d in ipairs(container:GetDescendants()) do
@@ -1824,17 +1713,36 @@ buildSwatWindow = function()
 
 	local function selectTab(index)
 		for i = 1, #pages do
-			pages[i].Visible = (i == index)
-			tabUnderlines[i].Visible = (i == index)
-			local active = (i == index)
-			local col = active and PALETTE.textPrimary or PALETTE.textMuted
-			recolorIcon(tabIcons[i], col)
-			tabButtons[i]._label.TextColor3 = col
+			if pages[i] then
+				pages[i].Visible = (i == index)
+			end
+			if tabUnderlines[i] then
+				tabUnderlines[i].Visible = (i == index)
+			end
+			if tabIcons[i] then
+				local col = (i == index) and PALETTE.textPrimary or PALETTE.textMuted
+				recolorIcon(tabIcons[i], col)
+			end
+			if tabLabels[i] then
+				tabLabels[i].TextColor3 = (i == index) and PALETTE.textPrimary or PALETTE.textMuted
+			end
 		end
 	end
 
-	for i, b in ipairs(tabButtons) do
-		b.MouseButton1Click:Connect(function() selectTab(i) end)
+	local pagesHolder = Instance.new("Frame")
+	pagesHolder.LayoutOrder = 2
+	pagesHolder.Size = UDim2.new(1, 0, 0, 140)
+	pagesHolder.BackgroundTransparency = 1
+	pagesHolder.Parent = SwatBody
+
+	local function makePage(index)
+		local p = Instance.new("Frame")
+		p.Size = UDim2.fromScale(1, 1)
+		p.BackgroundTransparency = 1
+		p.Visible = false
+		p.Parent = pagesHolder
+		pages[index] = p
+		return p
 	end
 
 	local function makeToggle(parent, order, labelText, initial, onChange)
@@ -1914,7 +1822,7 @@ buildSwatWindow = function()
 		local lbl = Instance.new("TextLabel")
 		lbl.AnchorPoint = Vector2.new(0, 0.5)
 		lbl.Position = UDim2.new(0, 10, 0.5, 0)
-		lbl.Size = UDim2.new(1, -20, 1, 0)
+		lbl.Size = UDim2.new(1, -110, 1, 0)
 		lbl.BackgroundTransparency = 1
 		lbl.Text = labelText
 		lbl.Font = Enum.Font.GothamSemibold
@@ -1926,7 +1834,7 @@ buildSwatWindow = function()
 		local sub = Instance.new("TextLabel")
 		sub.AnchorPoint = Vector2.new(1, 0.5)
 		sub.Position = UDim2.new(1, -10, 0.5, 0)
-		sub.Size = UDim2.new(0, 120, 1, 0)
+		sub.Size = UDim2.new(0, 100, 1, 0)
 		sub.BackgroundTransparency = 1
 		sub.Text = subText or "TAP"
 		sub.Font = Enum.Font.Gotham
@@ -1936,9 +1844,9 @@ buildSwatWindow = function()
 		sub.Parent = b
 
 		b.MouseButton1Click:Connect(function()
-			if onClick then onClick() end
+			if onClick then onClick(lbl, sub) end
 		end)
-		return b, lbl, sub
+		return b
 	end
 
 	local function makeSlider(parent, order, labelText, minVal, maxVal, initialValue, onChange)
@@ -2041,9 +1949,7 @@ buildSwatWindow = function()
 			local ratio = (v - minVal) / math.max(1, (maxVal - minVal))
 			fill.Size = UDim2.new(ratio, 0, 1, 0)
 			knob.Position = UDim2.new(ratio, 0, 0.5, 0)
-			if fire and onChange then
-				pcall(onChange, v)
-			end
+			if fire and onChange then pcall(onChange, v) end
 		end
 		setValue(initialValue, false)
 
@@ -2079,7 +1985,7 @@ buildSwatWindow = function()
 		return row
 	end
 
-	-- FARM page
+	-- PAGE 1: FARM (2x2 grid)
 	local farmPage = makePage(1)
 	local farmGrid = Instance.new("UIGridLayout")
 	farmGrid.CellSize = UDim2.new(0.49, 0, 0, 62)
@@ -2099,18 +2005,15 @@ buildSwatWindow = function()
 		SWAT.autoCuff = on
 		if on then ensureSwatLoop() end
 	end)
-
-	local interactBtn, interactLbl, interactSub = makeButtonRow(farmPage, 4, "INSTANT INTERACT", "TAP = ALL", function()
-		interactLbl.Text = "WORKING..."
+	makeButtonRow(farmPage, 4, "INSTANT INTERACT", "TAP = ALL", function(lbl)
+		lbl.Text = "WORKING..."
 		doInstantInteract()
 		task.delay(1.2, function()
-			if interactLbl and interactLbl.Parent then
-				interactLbl.Text = "INSTANT INTERACT"
-			end
+			if lbl and lbl.Parent then lbl.Text = "INSTANT INTERACT" end
 		end)
 	end)
 
-	-- MOVE page
+	-- PAGE 2: MOVE
 	local movePage = makePage(2)
 	local moveLayout = Instance.new("UIListLayout")
 	moveLayout.FillDirection = Enum.FillDirection.Vertical
@@ -2131,7 +2034,7 @@ buildSwatWindow = function()
 		applyNoclip()
 	end)
 
-	-- COMBAT page
+	-- PAGE 3: COMBAT
 	local combatPage = makePage(3)
 	local combatLayout = Instance.new("UIListLayout")
 	combatLayout.FillDirection = Enum.FillDirection.Vertical
@@ -2159,10 +2062,71 @@ buildSwatWindow = function()
 	combatNote.TextWrapped = true
 	combatNote.Parent = combatPage
 
+	-- TAB BAR built after pages
+	local swatTabBar = Instance.new("Frame")
+	swatTabBar.LayoutOrder = 1
+	swatTabBar.Size = UDim2.new(1, 0, 0, 30)
+	swatTabBar.BackgroundTransparency = 1
+	swatTabBar.Parent = SwatBody
+
+	local swatTabLayout = Instance.new("UIListLayout")
+	swatTabLayout.FillDirection = Enum.FillDirection.Horizontal
+	swatTabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	swatTabLayout.Padding = UDim.new(0, 4)
+	swatTabLayout.Parent = swatTabBar
+
+	local tabSpecs = {
+		{ kind = "farm", label = "FARM" },
+		{ kind = "move", label = "MOVE" },
+		{ kind = "combat", label = "COMBAT" },
+	}
+
+	for i = 1, #tabSpecs do
+		local spec = tabSpecs[i]
+		local b = Instance.new("TextButton")
+		b.Name = "Tab_" .. spec.label
+		b.LayoutOrder = i
+		b.Size = UDim2.new(0, 84, 1, 0)
+		b.BackgroundTransparency = 1
+		b.AutoButtonColor = false
+		b.Text = ""
+		b.Parent = swatTabBar
+
+		local icon = makeTabIcon(spec.kind, 14, PALETTE.textMuted)
+		icon.Parent = b
+
+		local lbl = Instance.new("TextLabel")
+		lbl.AnchorPoint = Vector2.new(0.5, 0)
+		lbl.Position = UDim2.new(0.5, 0, 0, 18)
+		lbl.Size = UDim2.new(1, 0, 0, 10)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = spec.label
+		lbl.Font = Enum.Font.GothamSemibold
+		lbl.TextSize = 8
+		lbl.TextColor3 = PALETTE.textMuted
+		lbl.Parent = b
+
+		local ul = Instance.new("Frame")
+		ul.AnchorPoint = Vector2.new(0.5, 1)
+		ul.Position = UDim2.new(0.5, 0, 1, -1)
+		ul.Size = UDim2.new(0.72, 0, 0, 2)
+		ul.BackgroundColor3 = PALETTE.textPrimary
+		ul.BorderSizePixel = 0
+		ul.Visible = false
+		ul.Parent = b
+
+		tabButtons[i] = b
+		tabIcons[i] = icon
+		tabLabels[i] = lbl
+		tabUnderlines[i] = ul
+
+		local idx = i
+		b.MouseButton1Click:Connect(function() selectTab(idx) end)
+	end
+
 	selectTab(1)
 end
 
--- ===== key logic =====
 local isValidating = false
 
 local function reasonToMessage(reason)
@@ -2228,4 +2192,4 @@ checkKeyBtn.MouseButton1Click:Connect(handleCheckKey)
 getKeyBtn.MouseButton1Click:Connect(handleGetKey)
 setStatus("Enter your key to continue.", PALETTE.textSecondary)
 
-print("[LuckyStore] UI ready")
+print("[LuckyStore] ready")
