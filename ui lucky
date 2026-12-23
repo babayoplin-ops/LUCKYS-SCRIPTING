@@ -6,6 +6,8 @@ local CONFIG = {
 	REMOTE_CONFIG_URL = "https://raw.githubusercontent.com/babayoplin-ops/LUCKYS-SCRIPTING/main/KEYS",
 }
 
+local LOGO_ID = "rbxassetid://109462186517287"
+
 local SCRIPT_START_TIME = os.time()
 
 local Players = game:GetService("Players")
@@ -202,61 +204,20 @@ local function makeDraggable(handle, target)
 	end)
 end
 
+-- logo now uses the asset directly (no badge box, no outline)
 local function buildMark(parent, sizePx, accentOn)
-	local badge = Instance.new("Frame")
-	badge.Name = "Mark"
-	badge.Size = UDim2.new(0, sizePx, 0, sizePx)
-	badge.BackgroundColor3 = PALETTE.panelBgAlt
-	badge.BorderSizePixel = 0
-	badge.Parent = parent
-
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, math.floor(sizePx * 0.3))
-	c.Parent = badge
-
-	local s = Instance.new("UIStroke")
-	s.Color = accentOn and PALETTE.accent or Color3.fromRGB(200, 200, 208)
-	s.Thickness = math.max(1, sizePx * 0.03)
-	s.Transparency = accentOn and 0.2 or 0.55
-	s.Parent = badge
-
-	local text = Instance.new("TextLabel")
-	text.Name = "LSText"
-	text.Size = UDim2.fromScale(1, 1)
-	text.BackgroundTransparency = 1
-	text.Text = "LS"
-	text.Font = Enum.Font.GothamBlack
-	text.TextScaled = true
-	text.TextColor3 = PALETTE.textPrimary
-	text.Parent = badge
-
-	local tp = Instance.new("UIPadding")
-	tp.PaddingTop = UDim.new(0, sizePx * 0.22)
-	tp.PaddingBottom = UDim.new(0, sizePx * 0.28)
-	tp.PaddingLeft = UDim.new(0, sizePx * 0.14)
-	tp.PaddingRight = UDim.new(0, sizePx * 0.14)
-	tp.Parent = text
-
-	local bar = Instance.new("Frame")
-	bar.Name = "Accent"
-	bar.AnchorPoint = Vector2.new(0.5, 1)
-	bar.Position = UDim2.new(0.5, 0, 1, -math.floor(sizePx * 0.14))
-	bar.Size = UDim2.new(0, sizePx * 0.34, 0, math.max(1, sizePx * 0.045))
-	bar.BackgroundColor3 = accentOn and PALETTE.accent or Color3.fromRGB(160, 160, 168)
-	bar.BorderSizePixel = 0
-	bar.Parent = badge
-
-	local bc = Instance.new("UICorner")
-	bc.CornerRadius = UDim.new(1, 0)
-	bc.Parent = bar
-
-	return badge
+	local img = Instance.new("ImageLabel")
+	img.Name = "Logo"
+	img.Size = UDim2.new(0, sizePx, 0, sizePx)
+	img.BackgroundTransparency = 1
+	img.Image = LOGO_ID
+	img.ImageColor3 = Color3.fromRGB(255, 255, 255)
+	img.ImageTransparency = 0
+	img.ScaleType = Enum.ScaleType.Fit
+	img.Parent = parent
+	return img
 end
 
--- Iconsax Linear style vector glyphs (thin stroke, no fill, rounded corners)
--- farm   = element-plus     (2x2 outline squares)
--- move   = arrow-swap-horizontal (two opposite arrows)
--- combat = target-3         (outer ring + inner dot)
 local function makeTabIcon(kind, sizePx, color)
 	local container = Instance.new("Frame")
 	container.Name = "Icon_" .. kind
@@ -294,7 +255,6 @@ local function makeTabIcon(kind, sizePx, color)
 		local gap = math.max(2, math.floor(sizePx * 0.22))
 		local xBase = math.floor(sizePx * 0.1)
 
-		-- top shaft (arrow points right)
 		local topShaft = Instance.new("Frame")
 		topShaft.AnchorPoint = Vector2.new(0, 0.5)
 		topShaft.Position = UDim2.new(0, xBase, 0.5, -gap * 0.5)
@@ -303,7 +263,6 @@ local function makeTabIcon(kind, sizePx, color)
 		topShaft.BorderSizePixel = 0
 		topShaft.Parent = container
 
-		-- top head -> right-pointing chevron
 		local topTipX = xBase + barLen
 		for _, rot in ipairs({45, -45}) do
 			local head = Instance.new("Frame")
@@ -316,7 +275,6 @@ local function makeTabIcon(kind, sizePx, color)
 			head.Parent = container
 		end
 
-		-- bottom shaft (arrow points left)
 		local botShaft = Instance.new("Frame")
 		botShaft.AnchorPoint = Vector2.new(1, 0.5)
 		botShaft.Position = UDim2.new(0, topTipX, 0.5, gap * 0.5)
@@ -325,7 +283,6 @@ local function makeTabIcon(kind, sizePx, color)
 		botShaft.BorderSizePixel = 0
 		botShaft.Parent = container
 
-		-- bottom head -> left-pointing chevron
 		for _, rot in ipairs({45, -45}) do
 			local head = Instance.new("Frame")
 			head.AnchorPoint = Vector2.new(0, 0.5)
@@ -391,6 +348,20 @@ local function buildWindowShell(opts)
 	bgGradient.Rotation = 90
 	bgGradient.Parent = Window
 
+	-- background watermark using the same asset
+	local bgImage = Instance.new("ImageLabel")
+	bgImage.Name = "BackgroundLogo"
+	bgImage.AnchorPoint = Vector2.new(0.5, 0.5)
+	bgImage.Position = UDim2.fromScale(0.5, 0.5)
+	bgImage.Size = UDim2.fromScale(0.85, 0.85)
+	bgImage.BackgroundTransparency = 1
+	bgImage.Image = LOGO_ID
+	bgImage.ImageColor3 = Color3.fromRGB(255, 255, 255)
+	bgImage.ImageTransparency = 0.88
+	bgImage.ScaleType = Enum.ScaleType.Fit
+	bgImage.ZIndex = 0
+	bgImage.Parent = Window
+
 	local function applyResponsive()
 		local cam = workspace.CurrentCamera
 		local vp = cam and cam.ViewportSize
@@ -421,6 +392,7 @@ local function buildWindowShell(opts)
 	TitleBar.BackgroundColor3 = PALETTE.titleBarBg
 	TitleBar.BackgroundTransparency = 0.15
 	TitleBar.BorderSizePixel = 0
+	TitleBar.ZIndex = 2
 	TitleBar.Parent = Window
 
 	local tc = Instance.new("UICorner")
@@ -523,6 +495,7 @@ local function buildWindowShell(opts)
 	Body.Size = UDim2.new(1, 0, 1, -38)
 	Body.Position = UDim2.new(0, 0, 0, 38)
 	Body.BackgroundTransparency = 1
+	Body.ZIndex = 2
 	Body.Parent = Window
 
 	local FloatingIcon = Instance.new("Frame")
