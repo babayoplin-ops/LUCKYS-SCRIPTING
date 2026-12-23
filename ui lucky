@@ -2,8 +2,9 @@
 	LuckyStore Key System
 	Window 1: Key entry (drag/minimize/close, KEY+INFO tabs, HH:MM:SS countdown, auto-kick).
 	On valid key -> window 1 destroyed, window 2 (game chooser) opens.
-	Window 2: CHOOSE YOUR SCRIPT -> FPS BOOST card -> window 3.
+	Window 2: CHOOSE YOUR SCRIPT -> FPS BOOST / AUTO FARM cards -> window 3 / 4.
 	Window 3: single BOOST FPS ON/OFF toggle, applies maximum optimization live.
+	Window 4: AUTO FARM ON/OFF toggle, walks to & holds nearby ProximityPrompts.
 	No external image/asset dependency.
 ]]
 
@@ -25,14 +26,12 @@ local HttpService = game:GetService("HttpService")
 local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
+local PathfindingService = game:GetService("PathfindingService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- ======================= PERSISTENT KEY ACTIVATION (survives re-execute/rejoin) =======================
--- Stores, per key name, the unix time it was FIRST activated. A duration-based key's
--- expiry is computed from that stored time, not from this run's SCRIPT_START_TIME,
--- so re-executing or rejoining does not reset the countdown.
 local ACTIVATION_FILE = "LuckyStore_activations.json"
 local hasFileIO = (writefile ~= nil and readfile ~= nil and isfile ~= nil)
 
@@ -69,9 +68,6 @@ local function saveActivations(activations)
 	end
 end
 
--- Returns the unix time this key was first activated, recording it on first use.
--- Falls back to this run's start time (resets every execute) if the executor has
--- no file I/O at all — there is nowhere else to persist it client-side.
 local function getOrCreateActivationTime(keyName)
 	if not hasFileIO then
 		return SCRIPT_START_TIME
@@ -95,7 +91,7 @@ local PALETTE = {
 	textPrimary = Color3.fromRGB(230, 230, 236),
 	textSecondary = Color3.fromRGB(150, 150, 158),
 	textMuted = Color3.fromRGB(120, 120, 130),
-	accent = Color3.fromRGB(196, 158, 76), -- muted gold, used sparingly
+	accent = Color3.fromRGB(196, 158, 76),
 	accentDim = Color3.fromRGB(70, 60, 32),
 	success = Color3.fromRGB(95, 198, 125),
 	danger = Color3.fromRGB(215, 95, 95),
@@ -230,7 +226,6 @@ function RemoteConfig.fetch()
 	}, nil
 end
 
--- Returns: valid(bool), reason(string), matchedEntry(table|nil), expiresUnix(number|nil, -1 = no expiry)
 function RemoteConfig.validateKey(config, inputKey)
 	if not config or not config.keys then
 		return false, "no_config", nil, nil
@@ -391,9 +386,6 @@ local function buildMark(parent, sizePx, accentOn)
 	return badge
 end
 
--- Builds a standard window shell (card, title bar with logo/title, minimize, close,
--- draggable, close-confirmation popup). Returns the window frame, the body container
--- to fill with page content, and the floating-minimize/close wiring already connected.
 local function buildWindowShell(opts)
 	local width = opts.width or 300
 	local height = opts.height or 340
@@ -431,7 +423,6 @@ local function buildWindowShell(opts)
 	WindowStroke.Thickness = 1
 	WindowStroke.Parent = Window
 
-	-- Title bar
 	local TitleBar = Instance.new("Frame")
 	TitleBar.Name = "TitleBar"
 	TitleBar.Size = UDim2.new(1, 0, 0, 44)
@@ -539,7 +530,6 @@ local function buildWindowShell(opts)
 
 	makeDraggable(TitleBar, Window)
 
-	-- Body container
 	local Body = Instance.new("Frame")
 	Body.Name = "Body"
 	Body.Size = UDim2.new(1, 0, 1, -44)
@@ -547,7 +537,6 @@ local function buildWindowShell(opts)
 	Body.BackgroundTransparency = 1
 	Body.Parent = Window
 
-	-- Floating minimized icon
 	local FloatingIcon = Instance.new("Frame")
 	FloatingIcon.Name = "FloatingIcon"
 	FloatingIcon.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -611,7 +600,6 @@ local function buildWindowShell(opts)
 		FloatingIcon.Visible = true
 	end)
 
-	-- Close confirmation overlay
 	local ConfirmOverlay = Instance.new("Frame")
 	ConfirmOverlay.Size = UDim2.fromScale(1, 1)
 	ConfirmOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
@@ -783,7 +771,6 @@ KeyContentContainer.Position = UDim2.new(0, 0, 0, 32)
 KeyContentContainer.BackgroundTransparency = 1
 KeyContentContainer.Parent = KeyBody
 
--- KEY page
 local KeyPage = Instance.new("Frame")
 KeyPage.Size = UDim2.fromScale(1, 1)
 KeyPage.BackgroundTransparency = 1
@@ -928,7 +915,6 @@ end
 local CheckKeyButton = createActionButton("CHECK KEY", 6, PALETTE.panelBgAlt, KeyPage)
 local GetKeyButton = createActionButton("GET KEY", 7, PALETTE.panelBg, KeyPage)
 
--- INFO page
 local InfoPage = Instance.new("Frame")
 InfoPage.Size = UDim2.fromScale(1, 1)
 InfoPage.BackgroundTransparency = 1
@@ -1015,7 +1001,6 @@ InfoTabButton.MouseButton1Click:Connect(function()
 end)
 setActiveKeyTab(KeyTabButton)
 
--- Countdown + auto-kick
 local activeExpiryUnix = nil
 local hasKicked = false
 
@@ -1051,13 +1036,140 @@ task.spawn(function()
 	end
 end)
 
+-- ======================= AUTO FARM (walk + auto-interact) =======================
+-- Walks the character to nearby ProximityPrompts (laptop/cash pickups) and holds
+-- them automatically on arrival. Does NOT fire prompts remotely/instantly from a
+-- distance -- it walks into range first, same as a player would, just hands-free.
+local AutoFarm = {
+	enabled = false,
+	keywords = { "laptop", "cash", "money", "loot" }, -- matched against prompt/model names
+	scanRadius = 250,
+}
+
+local function matchesKeyword(name)
+	name = name:lower()
+	for _, kw in ipairs(AutoFarm.keywords) do
+		if name:find(kw) then
+			return true
+		end
+	end
+	return false
+end
+
+local function getPromptPart(prompt)
+	local parent = prompt.Parent
+	if not parent then return nil end
+	if parent:IsA("BasePart") then
+		return parent
+	end
+	return parent:FindFirstChildWhichIsA("BasePart")
+end
+
+local function findNearestPrompt(character)
+	local hrp = character:FindFirstChild("HumanoidRootPart")
+	if not hrp then return nil end
+
+	local best, bestDist = nil, math.huge
+	for _, prompt in ipairs(workspace:GetDescendants()) do
+		if prompt:IsA("ProximityPrompt") and prompt.Enabled then
+			local nameSource = (prompt.ObjectText or "") .. " " .. (prompt.ActionText or "") .. " " .. prompt.Parent.Name
+			if matchesKeyword(nameSource) then
+				local part = getPromptPart(prompt)
+				if part then
+					local dist = (part.Position - hrp.Position).Magnitude
+					if dist < AutoFarm.scanRadius and dist < bestDist then
+						best, bestDist = prompt, dist
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function walkTo(character, targetPos)
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local hrp = character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not hrp then return false end
+
+	local path = PathfindingService:CreatePath({
+		AgentRadius = 2,
+		AgentHeight = 5,
+		AgentCanJump = true,
+	})
+
+	local ok = pcall(function()
+		path:ComputeAsync(hrp.Position, targetPos)
+	end)
+	if not ok or path.Status ~= Enum.PathStatus.Success then
+		humanoid:MoveTo(targetPos)
+		humanoid.MoveToFinished:Wait(5)
+		return true
+	end
+
+	for _, waypoint in ipairs(path:GetWaypoints()) do
+		if not AutoFarm.enabled then return false end
+		humanoid:MoveTo(waypoint.Position)
+		local reached = humanoid.MoveToFinished:Wait(3)
+		if waypoint.Action == Enum.PathWaypointAction.Jump then
+			humanoid.Jump = true
+		end
+		if not reached then
+			break
+		end
+	end
+	return true
+end
+
+local function triggerPrompt(prompt)
+	local holdDuration = prompt.HoldDuration or 0
+	local ok = pcall(function()
+		prompt:InputHoldBegin()
+	end)
+	if ok then
+		task.wait(holdDuration + 0.15)
+		pcall(function()
+			prompt:InputHoldEnd()
+		end)
+	end
+end
+
+local function autoFarmLoop()
+	while AutoFarm.enabled do
+		local character = LocalPlayer.Character
+		if character and character:FindFirstChildOfClass("Humanoid") and character.Humanoid.Health > 0 then
+			local prompt = findNearestPrompt(character)
+			if prompt then
+				local part = getPromptPart(prompt)
+				if part then
+					local reached = walkTo(character, part.Position)
+					if reached and AutoFarm.enabled then
+						triggerPrompt(prompt)
+					end
+				end
+			end
+		end
+		task.wait(0.5)
+	end
+end
+
+function AutoFarm.start()
+	if AutoFarm.enabled then return end
+	AutoFarm.enabled = true
+	task.spawn(autoFarmLoop)
+end
+
+function AutoFarm.stop()
+	AutoFarm.enabled = false
+end
+
 -- ======================= WINDOW 2: GAME CHOOSER =======================
 local function buildChooserWindow()
 	local ChooserWindow, ChooserBody = buildWindowShell({
 		name = "ChooserWindow",
 		title = CONFIG.STORE_NAME,
 		width = 300,
-		height = 260,
+		height = 330,
 	})
 
 	local Padding = Instance.new("UIPadding")
@@ -1088,85 +1200,95 @@ local function buildChooserWindow()
 	ChooseSubtitle.LayoutOrder = 2
 	ChooseSubtitle.Size = UDim2.new(1, 0, 0, 16)
 	ChooseSubtitle.BackgroundTransparency = 1
-	ChooseSubtitle.Text = "1 script available"
+	ChooseSubtitle.Text = "2 scripts available"
 	ChooseSubtitle.Font = Enum.Font.Gotham
 	ChooseSubtitle.TextSize = 11
 	ChooseSubtitle.TextColor3 = PALETTE.textMuted
 	ChooseSubtitle.Parent = ChooserBody
 
-	local FpsBoostCard = Instance.new("TextButton")
-	FpsBoostCard.LayoutOrder = 3
-	FpsBoostCard.Size = UDim2.new(1, 0, 0, 70)
-	FpsBoostCard.BackgroundColor3 = PALETTE.panelBg
-	FpsBoostCard.AutoButtonColor = false
-	FpsBoostCard.Text = ""
-	FpsBoostCard.Parent = ChooserBody
+	local function buildCard(order, title, desc, onClick)
+		local Card = Instance.new("TextButton")
+		Card.LayoutOrder = order
+		Card.Size = UDim2.new(1, 0, 0, 70)
+		Card.BackgroundColor3 = PALETTE.panelBg
+		Card.AutoButtonColor = false
+		Card.Text = ""
+		Card.Parent = ChooserBody
 
-	local cardCorner = Instance.new("UICorner")
-	cardCorner.CornerRadius = UDim.new(0, 10)
-	cardCorner.Parent = FpsBoostCard
+		local cardCorner = Instance.new("UICorner")
+		cardCorner.CornerRadius = UDim.new(0, 10)
+		cardCorner.Parent = Card
 
-	local cardStroke = Instance.new("UIStroke")
-	cardStroke.Color = PALETTE.accent
-	cardStroke.Transparency = 0.75
-	cardStroke.Thickness = 1
-	cardStroke.Parent = FpsBoostCard
+		local cardStroke = Instance.new("UIStroke")
+		cardStroke.Color = PALETTE.accent
+		cardStroke.Transparency = 0.75
+		cardStroke.Thickness = 1
+		cardStroke.Parent = Card
 
-	local cardPadding = Instance.new("UIPadding")
-	cardPadding.PaddingLeft = UDim.new(0, 14)
-	cardPadding.PaddingRight = UDim.new(0, 14)
-	cardPadding.Parent = FpsBoostCard
+		local cardPadding = Instance.new("UIPadding")
+		cardPadding.PaddingLeft = UDim.new(0, 14)
+		cardPadding.PaddingRight = UDim.new(0, 14)
+		cardPadding.Parent = Card
 
-	local accentDot = Instance.new("Frame")
-	accentDot.AnchorPoint = Vector2.new(0, 0.5)
-	accentDot.Position = UDim2.new(0, 0, 0.5, 0)
-	accentDot.Size = UDim2.new(0, 6, 0, 6)
-	accentDot.BackgroundColor3 = PALETTE.accent
-	accentDot.BorderSizePixel = 0
-	accentDot.Parent = FpsBoostCard
+		local accentDot = Instance.new("Frame")
+		accentDot.AnchorPoint = Vector2.new(0, 0.5)
+		accentDot.Position = UDim2.new(0, 0, 0.5, 0)
+		accentDot.Size = UDim2.new(0, 6, 0, 6)
+		accentDot.BackgroundColor3 = PALETTE.accent
+		accentDot.BorderSizePixel = 0
+		accentDot.Parent = Card
 
-	local accentDotCorner = Instance.new("UICorner")
-	accentDotCorner.CornerRadius = UDim.new(1, 0)
-	accentDotCorner.Parent = accentDot
+		local accentDotCorner = Instance.new("UICorner")
+		accentDotCorner.CornerRadius = UDim.new(1, 0)
+		accentDotCorner.Parent = accentDot
 
-	local titleLabel = Instance.new("TextLabel")
-	titleLabel.Position = UDim2.new(0, 16, 0, 12)
-	titleLabel.Size = UDim2.new(1, -16, 0, 18)
-	titleLabel.BackgroundTransparency = 1
-	titleLabel.Text = "FPS BOOST"
-	titleLabel.Font = Enum.Font.GothamSemibold
-	titleLabel.TextSize = 13
-	titleLabel.TextColor3 = PALETTE.textPrimary
-	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-	titleLabel.Parent = FpsBoostCard
+		local titleLabel = Instance.new("TextLabel")
+		titleLabel.Position = UDim2.new(0, 16, 0, 12)
+		titleLabel.Size = UDim2.new(1, -16, 0, 18)
+		titleLabel.BackgroundTransparency = 1
+		titleLabel.Text = title
+		titleLabel.Font = Enum.Font.GothamSemibold
+		titleLabel.TextSize = 13
+		titleLabel.TextColor3 = PALETTE.textPrimary
+		titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+		titleLabel.Parent = Card
 
-	local descLabel = Instance.new("TextLabel")
-	descLabel.Position = UDim2.new(0, 16, 0, 34)
-	descLabel.Size = UDim2.new(1, -16, 0, 18)
-	descLabel.BackgroundTransparency = 1
-	descLabel.Text = "Maximize your FPS, one toggle"
-	descLabel.Font = Enum.Font.Gotham
-	descLabel.TextSize = 11
-	descLabel.TextColor3 = PALETTE.textSecondary
-	descLabel.TextXAlignment = Enum.TextXAlignment.Left
-	descLabel.Parent = FpsBoostCard
+		local descLabel = Instance.new("TextLabel")
+		descLabel.Position = UDim2.new(0, 16, 0, 34)
+		descLabel.Size = UDim2.new(1, -16, 0, 18)
+		descLabel.BackgroundTransparency = 1
+		descLabel.Text = desc
+		descLabel.Font = Enum.Font.Gotham
+		descLabel.TextSize = 11
+		descLabel.TextColor3 = PALETTE.textSecondary
+		descLabel.TextXAlignment = Enum.TextXAlignment.Left
+		descLabel.Parent = Card
 
-	FpsBoostCard.MouseEnter:Connect(function()
-		TweenService:Create(FpsBoostCard, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBgAlt }):Play()
-	end)
-	FpsBoostCard.MouseLeave:Connect(function()
-		TweenService:Create(FpsBoostCard, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBg }):Play()
-	end)
+		Card.MouseEnter:Connect(function()
+			TweenService:Create(Card, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBgAlt }):Play()
+		end)
+		Card.MouseLeave:Connect(function()
+			TweenService:Create(Card, TweenInfo.new(0.12), { BackgroundColor3 = PALETTE.panelBg }):Play()
+		end)
 
-	FpsBoostCard.MouseButton1Click:Connect(function()
-		ChooserWindow:Destroy()
+		Card.MouseButton1Click:Connect(function()
+			ChooserWindow:Destroy()
+			onClick()
+		end)
+
+		return Card
+	end
+
+	buildCard(3, "FPS BOOST", "Maximize your FPS, one toggle", function()
 		buildFpsBoostWindow()
+	end)
+
+	buildCard(4, "AUTO FARM", "Walk + auto-collect nearby items", function()
+		buildAutoFarmWindow()
 	end)
 end
 
 -- ======================= WINDOW 3: FPS BOOST (single toggle) =======================
--- Save/restore-based optimizer: every property it changes is recorded first, so
--- turning the toggle off restores the scene exactly instead of guessing defaults.
 local savedProperties = {}
 local savedQualityBefore = nil
 local fpsBoostEnabled = false
@@ -1237,7 +1359,6 @@ local function applyMaxFpsBoost(enable)
 			pcall(setfpscap, 0)
 		end
 
-		-- Catch anything streamed/spawned in after the toggle was switched on.
 		if not workspaceAddedConn then
 			workspaceAddedConn = Workspace.DescendantAdded:Connect(function(instance)
 				if fpsBoostEnabled then
@@ -1285,27 +1406,12 @@ local function applyMaxFpsBoost(enable)
 end
 
 function buildFpsBoostWindow()
-	local stopFpsCounterRef, fpsCounterBoxRef -- filled in below, used by the close handler
-
 	local FpsWindow, FpsBody = buildWindowShell({
 		name = "FpsBoostWindow",
 		title = CONFIG.STORE_NAME,
 		width = 300,
 		height = 280,
 		accentTitle = false,
-		onCloseConfirmed = function()
-			-- Closing the window must not leave the boost's property overrides,
-			-- its live DescendantAdded connections, or the FPS counter running forever.
-			if fpsBoostEnabled then
-				pcall(applyMaxFpsBoost, false)
-			end
-			if stopFpsCounterRef then
-				stopFpsCounterRef()
-			end
-			if fpsCounterBoxRef then
-				fpsCounterBoxRef:Destroy()
-			end
-		end,
 	})
 
 	local Padding = Instance.new("UIPadding")
@@ -1418,7 +1524,6 @@ function buildFpsBoostWindow()
 		end
 	end)
 
-	-- ===== SHOW FPS toggle + floating counter box =====
 	local ShowFpsRow = Instance.new("Frame")
 	ShowFpsRow.LayoutOrder = 4
 	ShowFpsRow.Size = UDim2.new(1, 0, 0, 56)
@@ -1472,12 +1577,9 @@ function buildFpsBoostWindow()
 	showFpsKnobCorner.CornerRadius = UDim.new(1, 0)
 	showFpsKnobCorner.Parent = showFpsKnob
 
-	-- Small floating FPS counter box, independent of this window (stays up if minimized/closed).
 	local FpsCounterBox = Instance.new("Frame")
 	FpsCounterBox.Name = "FpsCounterBox"
 	FpsCounterBox.AnchorPoint = Vector2.new(0.5, 1)
-	-- Centered horizontally, sitting just above the FPS boost window (which is itself
-	-- centered on screen), so it stays near the UI instead of a screen corner.
 	FpsCounterBox.Position = UDim2.new(0.5, 0, 0.5, -160)
 	FpsCounterBox.Size = UDim2.new(0, 70, 0, 28)
 	FpsCounterBox.BackgroundColor3 = PALETTE.panelBgAlt
@@ -1530,9 +1632,7 @@ function buildFpsBoostWindow()
 		end
 	end
 
-	-- Hand these to the onCloseConfirmed handler set up above, now that they exist.
-	stopFpsCounterRef = stopFpsCounter
-	fpsCounterBoxRef = FpsCounterBox
+	local stopFpsCounterRef, fpsCounterBoxRef = stopFpsCounter, FpsCounterBox
 
 	local showFpsOn = false
 	showFpsTrack.MouseButton1Click:Connect(function()
@@ -1552,6 +1652,132 @@ function buildFpsBoostWindow()
 			startFpsCounter()
 		else
 			stopFpsCounter()
+		end
+	end)
+end
+
+-- ======================= WINDOW 4: AUTO FARM (single toggle) =======================
+function buildAutoFarmWindow()
+	local AutoFarmWindow, AutoFarmBody = buildWindowShell({
+		name = "AutoFarmWindow",
+		title = CONFIG.STORE_NAME,
+		width = 300,
+		height = 240,
+		accentTitle = false,
+		onCloseConfirmed = function()
+			AutoFarm.stop()
+		end,
+	})
+
+	local Padding = Instance.new("UIPadding")
+	Padding.PaddingTop = UDim.new(0, 18)
+	Padding.PaddingBottom = UDim.new(0, 18)
+	Padding.PaddingLeft = UDim.new(0, 22)
+	Padding.PaddingRight = UDim.new(0, 22)
+	Padding.Parent = AutoFarmBody
+
+	local Layout = Instance.new("UIListLayout")
+	Layout.FillDirection = Enum.FillDirection.Vertical
+	Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	Layout.SortOrder = Enum.SortOrder.LayoutOrder
+	Layout.Padding = UDim.new(0, 14)
+	Layout.Parent = AutoFarmBody
+
+	local FeatureTitle = Instance.new("TextLabel")
+	FeatureTitle.LayoutOrder = 1
+	FeatureTitle.Size = UDim2.new(1, 0, 0, 18)
+	FeatureTitle.BackgroundTransparency = 1
+	FeatureTitle.Text = "AUTO FARM"
+	FeatureTitle.Font = Enum.Font.GothamBold
+	FeatureTitle.TextSize = 14
+	FeatureTitle.TextColor3 = PALETTE.textPrimary
+	FeatureTitle.Parent = AutoFarmBody
+
+	local ToggleRow = Instance.new("Frame")
+	ToggleRow.LayoutOrder = 2
+	ToggleRow.Size = UDim2.new(1, 0, 0, 56)
+	ToggleRow.BackgroundColor3 = PALETTE.panelBg
+	ToggleRow.BorderSizePixel = 0
+	ToggleRow.Parent = AutoFarmBody
+
+	local rowCorner = Instance.new("UICorner")
+	rowCorner.CornerRadius = UDim.new(0, 10)
+	rowCorner.Parent = ToggleRow
+
+	local rowPadding = Instance.new("UIPadding")
+	rowPadding.PaddingLeft = UDim.new(0, 16)
+	rowPadding.PaddingRight = UDim.new(0, 16)
+	rowPadding.Parent = ToggleRow
+
+	local rowLabel = Instance.new("TextLabel")
+	rowLabel.AnchorPoint = Vector2.new(0, 0.5)
+	rowLabel.Position = UDim2.new(0, 0, 0.5, 0)
+	rowLabel.Size = UDim2.new(1, -70, 1, 0)
+	rowLabel.BackgroundTransparency = 1
+	rowLabel.Text = "OFF"
+	rowLabel.Font = Enum.Font.GothamSemibold
+	rowLabel.TextSize = 13
+	rowLabel.TextColor3 = PALETTE.textSecondary
+	rowLabel.TextXAlignment = Enum.TextXAlignment.Left
+	rowLabel.Parent = ToggleRow
+
+	local switchTrack = Instance.new("TextButton")
+	switchTrack.AnchorPoint = Vector2.new(1, 0.5)
+	switchTrack.Position = UDim2.new(1, 0, 0.5, 0)
+	switchTrack.Size = UDim2.new(0, 50, 0, 28)
+	switchTrack.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
+	switchTrack.AutoButtonColor = false
+	switchTrack.Text = ""
+	switchTrack.Parent = ToggleRow
+
+	local trackCorner = Instance.new("UICorner")
+	trackCorner.CornerRadius = UDim.new(1, 0)
+	trackCorner.Parent = switchTrack
+
+	local knob = Instance.new("Frame")
+	knob.AnchorPoint = Vector2.new(0, 0.5)
+	knob.Position = UDim2.new(0, 3, 0.5, 0)
+	knob.Size = UDim2.new(0, 22, 0, 22)
+	knob.BackgroundColor3 = PALETTE.textPrimary
+	knob.BorderSizePixel = 0
+	knob.Parent = switchTrack
+
+	local knobCorner = Instance.new("UICorner")
+	knobCorner.CornerRadius = UDim.new(1, 0)
+	knobCorner.Parent = knob
+
+	local StatusLabel3 = Instance.new("TextLabel")
+	StatusLabel3.LayoutOrder = 3
+	StatusLabel3.Size = UDim2.new(1, 0, 0, 16)
+	StatusLabel3.BackgroundTransparency = 1
+	StatusLabel3.Text = "Auto farm is off"
+	StatusLabel3.Font = Enum.Font.Gotham
+	StatusLabel3.TextSize = 11
+	StatusLabel3.TextColor3 = PALETTE.textMuted
+	StatusLabel3.TextWrapped = true
+	StatusLabel3.Parent = AutoFarmBody
+
+	local isOn = false
+	switchTrack.MouseButton1Click:Connect(function()
+		isOn = not isOn
+
+		TweenService:Create(switchTrack, TweenInfo.new(0.15), {
+			BackgroundColor3 = isOn and PALETTE.accent or Color3.fromRGB(45, 45, 51)
+		}):Play()
+		TweenService:Create(knob, TweenInfo.new(0.15), {
+			Position = isOn and UDim2.new(1, -25, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+		}):Play()
+		rowLabel.Text = isOn and "ON" or "OFF"
+		rowLabel.TextColor3 = isOn and PALETTE.textPrimary or PALETTE.textSecondary
+
+		if isOn then
+			AutoFarm.start()
+			StatusLabel3.Text = "Walking to nearby items and auto-collecting"
+			StatusLabel3.TextColor3 = PALETTE.success
+		else
+			AutoFarm.stop()
+			StatusLabel3.Text = "Auto farm is off"
+			StatusLabel3.TextColor3 = PALETTE.textMuted
 		end
 	end)
 end
