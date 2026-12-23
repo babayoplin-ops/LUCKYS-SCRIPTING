@@ -723,7 +723,7 @@ local function buildWindowShell(opts)
 	return Window, Body, FloatingIcon
 end
 
--- ===== WINDOW 1: KEY SYSTEM =====
+-- ===== WINDOW 1: KEY SYSTEM (no chips, private keys) =====
 local KeyWindow, KeyBody, KeyFloating = buildWindowShell({
 	name = "KeyWindow",
 	title = CONFIG.STORE_NAME,
