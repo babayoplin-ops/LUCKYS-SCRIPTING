@@ -253,67 +253,120 @@ local function buildMark(parent, sizePx, accentOn)
 	return badge
 end
 
+-- Iconsax Linear style vector glyphs (thin stroke, no fill, rounded corners)
+-- farm   = element-plus     (2x2 outline squares)
+-- move   = arrow-swap-horizontal (two opposite arrows)
+-- combat = target-3         (outer ring + inner dot)
 local function makeTabIcon(kind, sizePx, color)
 	local container = Instance.new("Frame")
+	container.Name = "Icon_" .. kind
 	container.Size = UDim2.new(0, sizePx, 0, sizePx)
 	container.BackgroundTransparency = 1
 	container.AnchorPoint = Vector2.new(0.5, 0)
 	container.Position = UDim2.new(0.5, 0, 0, 3)
 
 	if kind == "farm" then
-		local s = math.max(2, math.floor(sizePx * 0.42))
-		local gap = math.max(1, math.floor(sizePx * 0.16))
+		local s = math.max(4, math.floor(sizePx * 0.38))
+		local gap = math.max(2, math.floor(sizePx * 0.14))
 		local offset = math.floor((sizePx - (2 * s + gap)) * 0.5)
 		for i = 0, 1 do
 			for j = 0, 1 do
 				local sq = Instance.new("Frame")
 				sq.Size = UDim2.new(0, s, 0, s)
 				sq.Position = UDim2.new(0, i * (s + gap) + offset, 0, j * (s + gap) + offset)
-				sq.BackgroundColor3 = color
+				sq.BackgroundTransparency = 1
 				sq.BorderSizePixel = 0
 				sq.Parent = container
+				local c = Instance.new("UICorner")
+				c.CornerRadius = UDim.new(0, 2)
+				c.Parent = sq
+				local st = Instance.new("UIStroke")
+				st.Color = color
+				st.Thickness = 1.3
+				st.Parent = sq
 			end
 		end
+
 	elseif kind == "move" then
-		local barW = math.max(4, math.floor(sizePx * 0.55))
-		local rotations = { 45, -45 }
-		local ys = { 0.34, 0.66 }
-		for k = 1, 2 do
-			local bar = Instance.new("Frame")
-			bar.AnchorPoint = Vector2.new(0.5, 0.5)
-			bar.Position = UDim2.fromScale(0.56, ys[k])
-			bar.Size = UDim2.new(0, barW, 0, 2)
-			bar.Rotation = rotations[k]
-			bar.BackgroundColor3 = color
-			bar.BorderSizePixel = 0
-			bar.Parent = container
+		local strokeW = math.max(2, math.floor(sizePx * 0.14))
+		local barLen = math.max(4, math.floor(sizePx * 0.5))
+		local headLen = math.max(3, math.floor(sizePx * 0.28))
+		local gap = math.max(2, math.floor(sizePx * 0.22))
+		local xBase = math.floor(sizePx * 0.1)
+
+		-- top shaft (arrow points right)
+		local topShaft = Instance.new("Frame")
+		topShaft.AnchorPoint = Vector2.new(0, 0.5)
+		topShaft.Position = UDim2.new(0, xBase, 0.5, -gap * 0.5)
+		topShaft.Size = UDim2.new(0, barLen, 0, strokeW)
+		topShaft.BackgroundColor3 = color
+		topShaft.BorderSizePixel = 0
+		topShaft.Parent = container
+
+		-- top head -> right-pointing chevron
+		local topTipX = xBase + barLen
+		for _, rot in ipairs({45, -45}) do
+			local head = Instance.new("Frame")
+			head.AnchorPoint = Vector2.new(1, 0.5)
+			head.Position = UDim2.new(0, topTipX, 0.5, -gap * 0.5)
+			head.Size = UDim2.new(0, headLen, 0, strokeW)
+			head.Rotation = rot
+			head.BackgroundColor3 = color
+			head.BorderSizePixel = 0
+			head.Parent = container
 		end
+
+		-- bottom shaft (arrow points left)
+		local botShaft = Instance.new("Frame")
+		botShaft.AnchorPoint = Vector2.new(1, 0.5)
+		botShaft.Position = UDim2.new(0, topTipX, 0.5, gap * 0.5)
+		botShaft.Size = UDim2.new(0, barLen, 0, strokeW)
+		botShaft.BackgroundColor3 = color
+		botShaft.BorderSizePixel = 0
+		botShaft.Parent = container
+
+		-- bottom head -> left-pointing chevron
+		for _, rot in ipairs({45, -45}) do
+			local head = Instance.new("Frame")
+			head.AnchorPoint = Vector2.new(0, 0.5)
+			head.Position = UDim2.new(0, xBase, 0.5, gap * 0.5)
+			head.Size = UDim2.new(0, headLen, 0, strokeW)
+			head.Rotation = rot
+			head.BackgroundColor3 = color
+			head.BorderSizePixel = 0
+			head.Parent = container
+		end
+
 	elseif kind == "combat" then
+		local ringSize = math.floor(sizePx * 0.85)
+		local ring = Instance.new("Frame")
+		ring.AnchorPoint = Vector2.new(0.5, 0.5)
+		ring.Position = UDim2.fromScale(0.5, 0.5)
+		ring.Size = UDim2.new(0, ringSize, 0, ringSize)
+		ring.BackgroundTransparency = 1
+		ring.BorderSizePixel = 0
+		ring.Parent = container
+		local rc = Instance.new("UICorner")
+		rc.CornerRadius = UDim.new(1, 0)
+		rc.Parent = ring
+		local rs = Instance.new("UIStroke")
+		rs.Color = color
+		rs.Thickness = 1.3
+		rs.Parent = ring
+
+		local dotSize = math.max(3, math.floor(sizePx * 0.24))
 		local dot = Instance.new("Frame")
 		dot.AnchorPoint = Vector2.new(0.5, 0.5)
 		dot.Position = UDim2.fromScale(0.5, 0.5)
-		dot.Size = UDim2.new(0, 4, 0, 4)
+		dot.Size = UDim2.new(0, dotSize, 0, dotSize)
 		dot.BackgroundColor3 = color
 		dot.BorderSizePixel = 0
 		dot.Parent = container
 		local dc = Instance.new("UICorner")
 		dc.CornerRadius = UDim.new(1, 0)
 		dc.Parent = dot
-		local v = Instance.new("Frame")
-		v.AnchorPoint = Vector2.new(0.5, 0.5)
-		v.Position = UDim2.fromScale(0.5, 0.5)
-		v.Size = UDim2.new(0, 2, 0, sizePx)
-		v.BackgroundColor3 = color
-		v.BorderSizePixel = 0
-		v.Parent = container
-		local h = Instance.new("Frame")
-		h.AnchorPoint = Vector2.new(0.5, 0.5)
-		h.Position = UDim2.fromScale(0.5, 0.5)
-		h.Size = UDim2.new(0, sizePx, 0, 2)
-		h.BackgroundColor3 = color
-		h.BorderSizePixel = 0
-		h.Parent = container
 	end
+
 	return container
 end
 
@@ -1707,6 +1760,8 @@ buildSwatWindow = function()
 		for _, d in ipairs(container:GetDescendants()) do
 			if d:IsA("Frame") then
 				d.BackgroundColor3 = color
+			elseif d:IsA("UIStroke") then
+				d.Color = color
 			end
 		end
 	end
@@ -1985,7 +2040,6 @@ buildSwatWindow = function()
 		return row
 	end
 
-	-- PAGE 1: FARM (2x2 grid)
 	local farmPage = makePage(1)
 	local farmGrid = Instance.new("UIGridLayout")
 	farmGrid.CellSize = UDim2.new(0.49, 0, 0, 62)
@@ -2013,7 +2067,6 @@ buildSwatWindow = function()
 		end)
 	end)
 
-	-- PAGE 2: MOVE
 	local movePage = makePage(2)
 	local moveLayout = Instance.new("UIListLayout")
 	moveLayout.FillDirection = Enum.FillDirection.Vertical
@@ -2034,7 +2087,6 @@ buildSwatWindow = function()
 		applyNoclip()
 	end)
 
-	-- PAGE 3: COMBAT
 	local combatPage = makePage(3)
 	local combatLayout = Instance.new("UIListLayout")
 	combatLayout.FillDirection = Enum.FillDirection.Vertical
@@ -2062,7 +2114,6 @@ buildSwatWindow = function()
 	combatNote.TextWrapped = true
 	combatNote.Parent = combatPage
 
-	-- TAB BAR built after pages
 	local swatTabBar = Instance.new("Frame")
 	swatTabBar.LayoutOrder = 1
 	swatTabBar.Size = UDim2.new(1, 0, 0, 30)
