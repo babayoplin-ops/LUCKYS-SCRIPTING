@@ -1,4 +1,5 @@
--- LuckyStore Key System - SWAT Simulator Edition (Aimbot LOS + fire-gated)
+
+-- LuckyStore Key System - SWAT Simulator Edition (No Recoil + Auto Reload + one-tap Instant Interact)
 print("[LuckyStore] script loaded")
 
 local CONFIG = {
@@ -170,7 +171,7 @@ ScreenGui.IgnoreGuiInset = true
 ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = PlayerGui
 
--- frames that should be ignored by the fire-touch detector (our own UI)
+-- frames that should be ignored by the fire detector
 local aimIgnoreFrames = {}
 local function registerIgnoreFrame(frame)
 	if frame then table.insert(aimIgnoreFrames, frame) end
@@ -261,6 +262,71 @@ local function buildMark(parent, sizePx, accentOn)
 	return badge
 end
 
+-- draws colorless vector icons for tabs
+local function makeTabIcon(kind, sizePx, color)
+	local container = Instance.new("Frame")
+	container.Size = UDim2.new(0, sizePx, 0, sizePx)
+	container.BackgroundTransparency = 1
+	container.AnchorPoint = Vector2.new(0.5, 0)
+	container.Position = UDim2.new(0.5, 0, 0, 3)
+
+	if kind == "farm" then
+		local s = math.floor(sizePx * 0.42)
+		local gap = math.floor(sizePx * 0.16)
+		for i = 0, 1 do
+			for j = 0, 1 do
+				local sq = Instance.new("Frame")
+				sq.Size = UDim2.new(0, s, 0, s)
+				sq.Position = UDim2.new(0, i * (s + gap) + math.floor((sizePx - (2 * s + gap)) * 0.5), 0, j * (s + gap))
+				sq.BackgroundColor3 = color
+				sq.BorderSizePixel = 0
+				sq.Parent = container
+			end
+		end
+	elseif kind == "move" then
+		local barW = math.floor(sizePx * 0.55)
+		for _, spec in ipairs({
+			{ y = 0.34, rot = 45 },
+			{ y = 0.66, rot = -45 },
+		}) do
+			local bar = Instance.new("Frame")
+			bar.AnchorPoint = Vector2.new(0.5, 0.5)
+			bar.Position = UDim2.fromScale(0.56, spec.y)
+			bar.Size = UDim2.new(0, barW, 0, 2)
+			bar.Rotation = spec.rot
+			bar.BackgroundColor3 = color
+			bar.BorderSizePixel = 0
+			bar.Parent = container
+		end
+	elseif kind == "combat" then
+		local dot = Instance.new("Frame")
+		dot.AnchorPoint = Vector2.new(0.5, 0.5)
+		dot.Position = UDim2.fromScale(0.5, 0.5)
+		dot.Size = UDim2.new(0, 4, 0, 4)
+		dot.BackgroundColor3 = color
+		dot.BorderSizePixel = 0
+		dot.Parent = container
+		local dc = Instance.new("UICorner")
+		dc.CornerRadius = UDim.new(1, 0)
+		dc.Parent = dot
+		local v = Instance.new("Frame")
+		v.AnchorPoint = Vector2.new(0.5, 0.5)
+		v.Position = UDim2.fromScale(0.5, 0.5)
+		v.Size = UDim2.new(0, 2, 0, sizePx)
+		v.BackgroundColor3 = color
+		v.BorderSizePixel = 0
+		v.Parent = container
+		local h = Instance.new("Frame")
+		h.AnchorPoint = Vector2.new(0.5, 0.5)
+		h.Position = UDim2.fromScale(0.5, 0.5)
+		h.Size = UDim2.new(0, sizePx, 0, 2)
+		h.BackgroundColor3 = color
+		h.BorderSizePixel = 0
+		h.Parent = container
+	end
+	return container
+end
+
 local function buildWindowShell(opts)
 	local width = opts.width or 400
 	local height = opts.height or 220
@@ -273,6 +339,7 @@ local function buildWindowShell(opts)
 	Window.Position = UDim2.fromScale(0.5, 0.5)
 	Window.Size = UDim2.new(0, width, 0, height)
 	Window.BackgroundColor3 = PALETTE.windowBg
+	Window.BackgroundTransparency = 0.12
 	Window.BorderSizePixel = 0
 	Window.Parent = ScreenGui
 	registerIgnoreFrame(Window)
@@ -300,6 +367,40 @@ local function buildWindowShell(opts)
 	ws.Transparency = 0.9
 	ws.Thickness = 1
 	ws.Parent = Window
+
+	-- large translucent LS watermark as the background (instead of flat black)
+	local watermark = Instance.new("Frame")
+	watermark.Name = "Watermark"
+	watermark.AnchorPoint = Vector2.new(0.5, 0.5)
+	watermark.Position = UDim2.fromScale(0.5, 0.5)
+	watermark.Size = UDim2.new(0.8, 0, 0.78, 0)
+	watermark.BackgroundTransparency = 1
+	watermark.ZIndex = 1
+	watermark.Parent = Window
+
+	local wmText = Instance.new("TextLabel")
+	wmText.Size = UDim2.new(1, 0, 1, 0)
+	wmText.BackgroundTransparency = 1
+	wmText.Text = "LS"
+	wmText.Font = Enum.Font.GothamBlack
+	wmText.TextScaled = true
+	wmText.TextColor3 = PALETTE.textPrimary
+	wmText.TextTransparency = 0.93
+	wmText.ZIndex = 1
+	wmText.Parent = watermark
+
+	local wmBar = Instance.new("Frame")
+	wmBar.AnchorPoint = Vector2.new(0.5, 1)
+	wmBar.Position = UDim2.new(0.5, 0, 1, -2)
+	wmBar.Size = UDim2.new(0.22, 0, 0, 3)
+	wmBar.BackgroundColor3 = PALETTE.accent
+	wmBar.BackgroundTransparency = 0.82
+	wmBar.BorderSizePixel = 0
+	wmBar.ZIndex = 1
+	wmBar.Parent = watermark
+	local wmCorner = Instance.new("UICorner")
+	wmCorner.CornerRadius = UDim.new(1, 0)
+	wmCorner.Parent = wmBar
 
 	local TitleBar = Instance.new("Frame")
 	TitleBar.Name = "TitleBar"
@@ -528,7 +629,7 @@ local function buildWindowShell(opts)
 	return Window, Body, FloatingIcon
 end
 
--- ===== window 1: key system (horizontal compact) =====
+-- ===== window 1: key system =====
 local KeyWindow, KeyBody, KeyFloating = buildWindowShell({
 	name = "KeyWindow",
 	title = CONFIG.STORE_NAME,
@@ -874,6 +975,7 @@ local ChangeDoor = findRemote(NETWORK, "ChangeDoor", "RemoteEvent")
 local BreachDoor = findRemote(NETWORK, "BreachDoor", "RemoteEvent")
 local ACS_DoorEvent = findRemote(ACS_Events, "DoorEvent", "RemoteEvent")
 local ACS_Breach = findRemote(ACS_Events, "Breach", "RemoteFunction") or findRemote(ACS_Events, "Breach", "RemoteEvent")
+local RefilRemote = findRemote(ACS_Events, "Refil", "RemoteEvent")
 
 local function fireRemote(remote, ...)
 	if not remote then return end
@@ -894,12 +996,11 @@ local SWAT = {
 	autoCash = false,
 	autoLaptop = false,
 	autoCuff = false,
-	instantInteract = false,
 	walkSpeedBoost = false,
 	noclip = false,
 	walkSpeedValue = 16,
-	aimbot = false,
-	aimRange = 300,
+	noRecoil = false,
+	autoReload = false,
 	loopTask = nil,
 }
 
@@ -922,51 +1023,34 @@ local function promptMatches(prompt, keywords)
 	return nameMatches(src, keywords)
 end
 
-local function promptPart(prompt)
-	local p = prompt.Parent
-	if not p then return nil end
-	if p:IsA("BasePart") then return p end
-	if p:IsA("Model") or p:IsA("Folder") then
-		return p:FindFirstChildWhichIsA("BasePart", true)
-	end
-	return nil
-end
-
+-- Fires a ProximityPrompt from anywhere. Temporarily overrides distance/LOS/hold.
 local function triggerPrompt(prompt)
 	if not prompt or not prompt.Enabled then return end
-	local part = promptPart(prompt)
-	local ch = LocalPlayer.Character
-	local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-	local holdDur = prompt.HoldDuration or 0
+	local savedHold = prompt.HoldDuration
+	local savedDist = prompt.MaxActivationDistance
+	local savedLOS = prompt.RequiresLineOfSight
 
-	local savedHold = holdDur
-	pcall(function() prompt.HoldDuration = 0 end)
+	pcall(function()
+		prompt.HoldDuration = 0
+		prompt.MaxActivationDistance = 9e9
+		prompt.RequiresLineOfSight = false
+	end)
+	pcall(function() prompt:InputHoldBegin() end)
+	task.wait(0.06)
+	pcall(function() prompt:InputHoldEnd() end)
 
-	if part and hrp then
-		local saved = hrp.CFrame
-		pcall(function()
-			hrp.CFrame = CFrame.new(part.Position + Vector3.new(0, 3, 0))
-		end)
-		task.wait(0.03)
-		pcall(function() prompt:InputHoldBegin() end)
-		task.wait(0.06)
-		pcall(function() prompt:InputHoldEnd() end)
-		task.wait(0.03)
-		pcall(function() hrp.CFrame = saved end)
-	else
-		pcall(function() prompt:InputHoldBegin() end)
-		task.wait(math.min(holdDur, 1) + 0.05)
-		pcall(function() prompt:InputHoldEnd() end)
-	end
-
-	pcall(function() prompt.HoldDuration = savedHold end)
+	pcall(function()
+		prompt.HoldDuration = savedHold
+		prompt.MaxActivationDistance = savedDist
+		prompt.RequiresLineOfSight = savedLOS
+	end)
 end
 
 local function triggerPromptsMatching(keywords, maxCount)
 	local count = 0
 	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("ProximityPrompt") and desc.Enabled and promptMatches(desc, keywords) then
-			triggerPrompt(desc)
+			task.spawn(function() triggerPrompt(desc) end)
 			count = count + 1
 			if maxCount and count >= maxCount then break end
 		end
@@ -1020,7 +1104,7 @@ local function cuffNPCs()
 			if d:IsA("ProximityPrompt") and d.Enabled then
 				local txt = ((d.ActionText or "") .. " " .. (d.ObjectText or "")):lower()
 				if txt:find("cuff") or txt:find("arrest") or txt:find("restrain") or txt:find("surrender") then
-					triggerPrompt(d)
+					task.spawn(function() triggerPrompt(d) end)
 				end
 			end
 		end
@@ -1028,9 +1112,9 @@ local function cuffNPCs()
 	triggerPromptsMatching(CUFF_KEYWORDS, 6)
 end
 
-local interactIndex = 0
-
-local function instantInteractAll()
+-- one-tap: fires every interaction at once
+local function doInstantInteract()
+	-- 1) door remotes
 	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("BasePart") and nameMatches(desc.Name, DOOR_KEYWORDS) then
 			fireRemote(ChangeDoor, desc)
@@ -1040,30 +1124,30 @@ local function instantInteractAll()
 		end
 	end
 
-	local prompts = {}
+	-- 2) every enabled prompt in workspace, in parallel
 	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("ProximityPrompt") and desc.Enabled then
-			table.insert(prompts, desc)
-		end
-	end
-	if #prompts > 0 then
-		local processed = 0
-		for i = 1, #prompts do
-			interactIndex = (interactIndex % #prompts) + 1
-			local p = prompts[interactIndex]
-			triggerPrompt(p)
-			processed = processed + 1
-			if processed >= 10 then break end
+			task.spawn(function() triggerPrompt(desc) end)
 		end
 	end
 
+	-- 3) click detectors
 	if fireclickdetector then
 		for _, desc in ipairs(Workspace:GetDescendants()) do
-			if desc:IsA("ClickDetector") and nameMatches(desc.Parent and desc.Parent.Name or "", DOOR_KEYWORDS) then
-				pcall(fireclickdetector, desc)
+			if desc:IsA("ClickDetector") then
+				task.spawn(function()
+					pcall(fireclickdetector, desc)
+				end)
 			end
 		end
 	end
+
+	-- 4) cuff remotes + evidence remotes
+	task.spawn(cuffNPCs)
+	task.spawn(function()
+		secureEvidence(CASH_KEYWORDS)
+		secureEvidence(LAPTOP_KEYWORDS)
+	end)
 end
 
 local function applyWalkSpeed()
@@ -1086,11 +1170,10 @@ local function applyNoclip()
 end
 
 local function swatLoop()
-	while SWAT.autoCash or SWAT.autoLaptop or SWAT.autoCuff or SWAT.instantInteract do
+	while SWAT.autoCash or SWAT.autoLaptop or SWAT.autoCuff do
 		if SWAT.autoCash then secureEvidence(CASH_KEYWORDS) end
 		if SWAT.autoLaptop then secureEvidence(LAPTOP_KEYWORDS) end
 		if SWAT.autoCuff then cuffNPCs() end
-		if SWAT.instantInteract then instantInteractAll() end
 		task.wait(1.0)
 	end
 	SWAT.loopTask = nil
@@ -1108,15 +1191,10 @@ LocalPlayer.CharacterAdded:Connect(function()
 	applyNoclip()
 end)
 
--- ===== aimbot (head lock, wall check, fire-gated) =====
-local aimCandidates = {}
-local rayParams = RaycastParams.new()
-rayParams.FilterType = Enum.RaycastFilterType.Exclude
-rayParams.IgnoreWater = true
-
--- fire detection: mouse button, or a non-dragging, non-joystick touch
+-- ===== no recoil + fire detection =====
 local mouseDown = false
 local activeTouches = {}
+local aimInputMoved = false
 
 UserInputService.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -1131,11 +1209,16 @@ UserInputService.InputBegan:Connect(function(input)
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.Touch then
+	if input.UserInputType == Enum.UserInputType.MouseMovement then
+		aimInputMoved = true
+	elseif input.UserInputType == Enum.UserInputType.Touch then
 		local t = activeTouches[input]
-		if t and not t.isDrag then
-			if (input.Position - t.start).Magnitude > 12 then
+		if t then
+			if not t.isDrag and (input.Position - t.start).Magnitude > 12 then
 				t.isDrag = true
+			end
+			if not t.inJoystick and not t.inGui then
+				aimInputMoved = true
 			end
 		end
 	end
@@ -1159,96 +1242,90 @@ local function isFireActive()
 	return false
 end
 
-local function hasLineOfSight(camPos, targetPart, targetChar)
-	local dir = targetPart.Position - camPos
-	if dir.Magnitude < 1 then return true end
-	local myChar = LocalPlayer.Character
-	rayParams.FilterDescendantsInstances = myChar and { myChar } or {}
-	local result = workspace:Raycast(camPos, dir, rayParams)
-	if not result then return true end
-	if result.Instance and targetChar and result.Instance:IsDescendantOf(targetChar) then
-		return true
+local lastCamCF = nil
+
+RunService:BindToRenderStep("LuckyStoreNoRecoil", Enum.RenderPriority.Camera.Value + 1, function()
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	if not SWAT.noRecoil or not isFireActive() then
+		lastCamCF = cam.CFrame
+		aimInputMoved = false
+		return
 	end
-	return false
+	if lastCamCF and not aimInputMoved then
+		local curPos = cam.CFrame.Position
+		local rotOnly = lastCamCF - lastCamCF.Position
+		cam.CFrame = CFrame.new(curPos) * rotOnly
+	end
+	lastCamCF = cam.CFrame
+	aimInputMoved = false
+end)
+
+-- ===== auto reload (fires ACS_Engine.Events.Refil when ammo hits 0) =====
+local lastReload = {}
+
+local function readAmmo(tool)
+	local ammo = nil
+
+	local attrs = tool:GetAttributes()
+	for k, v in pairs(attrs) do
+		if type(v) == "number" and tostring(k):lower():find("ammo") then
+			ammo = v
+			break
+		end
+	end
+
+	if ammo == nil then
+		for _, d in ipairs(tool:GetDescendants()) do
+			if d:IsA("IntValue") or d:IsA("NumberValue") then
+				if d.Name:lower():find("ammo") or d.Name:lower():find("mag") then
+					ammo = d.Value
+					break
+				end
+			elseif d:IsA("StringValue") then
+				local nm = d.Name:lower()
+				if nm:find("ammo") or nm:find("mag") then
+					local digits = tostring(d.Value):match("%d+")
+					if digits then
+						ammo = tonumber(digits)
+						break
+					end
+				end
+			end
+		end
+	end
+
+	if ammo == nil then
+		local ok, v = pcall(function() return tool.Ammo end)
+		if ok and type(v) == "number" then ammo = v end
+	end
+
+	return ammo
 end
 
 task.spawn(function()
 	while true do
-		if SWAT.aimbot then
-			local list = {}
-			local myChar = LocalPlayer.Character
-			local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-			local myPos = myRoot and myRoot.Position or Vector3.zero
-			local range = SWAT.aimRange or 300
-
-			local function addTarget(part, char)
-				if not part or not char then return end
-				local d = (part.Position - myPos).Magnitude
-				if d <= range then
-					table.insert(list, { part = part, char = char, dist = d })
-				end
-			end
-
-			for _, plr in ipairs(Players:GetPlayers()) do
-				if plr ~= LocalPlayer then
-					local ch = plr.Character
-					if ch then
-						local hum = ch:FindFirstChildOfClass("Humanoid")
-						local head = ch:FindFirstChild("Head") or ch:FindFirstChild("HumanoidRootPart")
-						if hum and hum.Health > 0 and head and head:IsA("BasePart") then
-							addTarget(head, ch)
+		if SWAT.autoReload then
+			local ch = LocalPlayer.Character
+			if ch then
+				for _, tool in ipairs(ch:GetChildren()) do
+					if tool:IsA("Tool") then
+						local ammo = readAmmo(tool)
+						if ammo ~= nil and ammo <= 0 then
+							local now = os.clock()
+							if not lastReload[tool] or now - lastReload[tool] > 1 then
+								lastReload[tool] = now
+								if RefilRemote then
+									fireRemote(RefilRemote, tool)
+									fireRemote(RefilRemote)
+								end
+							end
 						end
 					end
 				end
 			end
-			for _, desc in ipairs(Workspace:GetDescendants()) do
-				if desc:IsA("Model") and desc ~= myChar then
-					local hum = desc:FindFirstChildOfClass("Humanoid")
-					if hum and hum.Health > 0 then
-						local head = desc:FindFirstChild("Head") or desc:FindFirstChild("HumanoidRootPart")
-						if head and head:IsA("BasePart") then
-							addTarget(head, desc)
-						end
-					end
-				end
-			end
-
-			table.sort(list, function(a, b) return a.dist < b.dist end)
-			aimCandidates = list
-		else
-			aimCandidates = {}
 		end
-		task.wait(0.5)
-	end
-end)
-
-RunService:BindToRenderStep("LuckyStoreAimbot", Enum.RenderPriority.Camera.Value + 1, function()
-	if not SWAT.aimbot then return end
-	if not isFireActive() then return end
-	local cam = workspace.CurrentCamera
-	if not cam then return end
-	local camPos = cam.CFrame.Position
-
-	local best = nil
-	for _, entry in ipairs(aimCandidates) do
-		local part = entry.part
-		if part and part.Parent then
-			if hasLineOfSight(camPos, part, entry.char) then
-				best = entry
-				break
-			end
-		end
-	end
-
-	if best then
-		cam.CFrame = CFrame.new(camPos, best.part.Position)
-		if mousemoverel then
-			local sp, onScreen = cam:WorldToViewportPoint(best.part.Position)
-			if onScreen then
-				local vp = cam.ViewportSize
-				pcall(mousemoverel, sp.X - vp.X * 0.5, sp.Y - vp.Y * 0.5)
-			end
-		end
+		task.wait(0.25)
 	end
 end)
 
@@ -1363,7 +1440,7 @@ buildChooserWindow = function()
 	card(1, "FPS BOOST", "Max FPS + show FPS", function()
 		buildFpsBoostWindow()
 	end)
-	card(2, "SWAT SIMULATOR", "Cash / laptop / cuff / interact / aimbot / noclip", function()
+	card(2, "SWAT SIMULATOR", "Cash / laptop / cuff / interact / no recoil / reload", function()
 		buildSwatWindow()
 	end)
 end
@@ -1626,7 +1703,7 @@ buildFpsBoostWindow = function()
 	statusLbl.Parent = FpsBody
 end
 
--- ===== window 4: swat simulator with tabs =====
+-- ===== window 4: swat simulator with colorless icon tabs =====
 buildSwatWindow = function()
 	local SwatWindow, SwatBody = buildWindowShell({
 		name = "SwatWindow",
@@ -1638,10 +1715,10 @@ buildSwatWindow = function()
 			SWAT.autoCash = false
 			SWAT.autoLaptop = false
 			SWAT.autoCuff = false
-			SWAT.instantInteract = false
 			SWAT.walkSpeedBoost = false
 			SWAT.noclip = false
-			SWAT.aimbot = false
+			SWAT.noRecoil = false
+			SWAT.autoReload = false
 			applyWalkSpeed()
 			applyNoclip()
 		end,
@@ -1660,9 +1737,10 @@ buildSwatWindow = function()
 	rootLayout.Padding = UDim.new(0, 6)
 	rootLayout.Parent = SwatBody
 
+	-- colorless icon tab bar
 	local tabBar = Instance.new("Frame")
 	tabBar.LayoutOrder = 1
-	tabBar.Size = UDim2.new(1, 0, 0, 26)
+	tabBar.Size = UDim2.new(1, 0, 0, 30)
 	tabBar.BackgroundTransparency = 1
 	tabBar.Parent = SwatBody
 
@@ -1672,21 +1750,37 @@ buildSwatWindow = function()
 	tabBarLayout.Padding = UDim.new(0, 4)
 	tabBarLayout.Parent = tabBar
 
-	local tabNames = { "FARM", "MOVE", "AIM" }
+	local tabSpecs = {
+		{ kind = "farm", label = "FARM" },
+		{ kind = "move", label = "MOVE" },
+		{ kind = "combat", label = "COMBAT" },
+	}
 	local tabButtons = {}
+	local tabIcons = {}
 	local tabUnderlines = {}
 
-	for i, name in ipairs(tabNames) do
+	for i, spec in ipairs(tabSpecs) do
 		local b = Instance.new("TextButton")
 		b.LayoutOrder = i
 		b.Size = UDim2.new(0, 84, 1, 0)
 		b.BackgroundTransparency = 1
 		b.AutoButtonColor = false
-		b.Text = name
-		b.Font = Enum.Font.GothamSemibold
-		b.TextSize = 11
-		b.TextColor3 = PALETTE.textMuted
+		b.Text = ""
 		b.Parent = tabBar
+
+		local icon = makeTabIcon(spec.kind, 14, PALETTE.textMuted)
+		icon.Parent = b
+
+		local lbl = Instance.new("TextLabel")
+		lbl.AnchorPoint = Vector2.new(0.5, 0)
+		lbl.Position = UDim2.new(0.5, 0, 0, 18)
+		lbl.Size = UDim2.new(1, 0, 0, 10)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = spec.label
+		lbl.Font = Enum.Font.GothamSemibold
+		lbl.TextSize = 8
+		lbl.TextColor3 = PALETTE.textMuted
+		lbl.Parent = b
 
 		local ul = Instance.new("Frame")
 		ul.AnchorPoint = Vector2.new(0.5, 1)
@@ -1698,12 +1792,14 @@ buildSwatWindow = function()
 		ul.Parent = b
 
 		tabButtons[i] = b
+		tabIcons[i] = icon
 		tabUnderlines[i] = ul
+		b._label = lbl
 	end
 
 	local pagesHolder = Instance.new("Frame")
 	pagesHolder.LayoutOrder = 2
-	pagesHolder.Size = UDim2.new(1, 0, 0, 140)
+	pagesHolder.Size = UDim2.new(1, 0, 0, 132)
 	pagesHolder.BackgroundTransparency = 1
 	pagesHolder.Parent = SwatBody
 
@@ -1719,11 +1815,22 @@ buildSwatWindow = function()
 		return p
 	end
 
+	local function recolorIcon(container, color)
+		for _, d in ipairs(container:GetDescendants()) do
+			if d:IsA("Frame") then
+				d.BackgroundColor3 = color
+			end
+		end
+	end
+
 	local function selectTab(index)
 		for i = 1, #pages do
 			pages[i].Visible = (i == index)
 			tabUnderlines[i].Visible = (i == index)
-			tabButtons[i].TextColor3 = (i == index) and PALETTE.textPrimary or PALETTE.textMuted
+			local active = (i == index)
+			local col = active and PALETTE.textPrimary or PALETTE.textMuted
+			recolorIcon(tabIcons[i], col)
+			tabButtons[i]._label.TextColor3 = col
 		end
 	end
 
@@ -1731,10 +1838,10 @@ buildSwatWindow = function()
 		b.MouseButton1Click:Connect(function() selectTab(i) end)
 	end
 
-	local function makeToggle(parent, order, labelText, initial, onChange, wide)
+	local function makeToggle(parent, order, labelText, initial, onChange)
 		local r = Instance.new("Frame")
 		r.LayoutOrder = order
-		r.Size = UDim2.new(wide and 1 or 0.49, 0, 0, 32)
+		r.Size = UDim2.new(1, 0, 0, 32)
 		r.BackgroundColor3 = PALETTE.panelBg
 		r.BorderSizePixel = 0
 		r.Parent = parent
@@ -1792,6 +1899,47 @@ buildSwatWindow = function()
 			onChange(isOn)
 		end)
 		return r
+	end
+
+	local function makeButtonRow(parent, order, labelText, subText, onClick)
+		local b = Instance.new("TextButton")
+		b.LayoutOrder = order
+		b.Size = UDim2.new(1, 0, 0, 32)
+		b.BackgroundColor3 = PALETTE.panelBgAlt
+		b.AutoButtonColor = false
+		b.Text = ""
+		b.Parent = parent
+		local cn = Instance.new("UICorner")
+		cn.CornerRadius = UDim.new(0, 7)
+		cn.Parent = b
+		local lbl = Instance.new("TextLabel")
+		lbl.AnchorPoint = Vector2.new(0, 0.5)
+		lbl.Position = UDim2.new(0, 10, 0.5, 0)
+		lbl.Size = UDim2.new(1, -20, 1, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText
+		lbl.Font = Enum.Font.GothamSemibold
+		lbl.TextSize = 11
+		lbl.TextColor3 = PALETTE.textPrimary
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = b
+
+		local sub = Instance.new("TextLabel")
+		sub.AnchorPoint = Vector2.new(1, 0.5)
+		sub.Position = UDim2.new(1, -10, 0.5, 0)
+		sub.Size = UDim2.new(0, 120, 1, 0)
+		sub.BackgroundTransparency = 1
+		sub.Text = subText or "TAP"
+		sub.Font = Enum.Font.Gotham
+		sub.TextSize = 9
+		sub.TextColor3 = PALETTE.textMuted
+		sub.TextXAlignment = Enum.TextXAlignment.Right
+		sub.Parent = b
+
+		b.MouseButton1Click:Connect(function()
+			if onClick then onClick() end
+		end)
+		return b, lbl, sub
 	end
 
 	local function makeSlider(parent, order, labelText, minVal, maxVal, initialValue, onChange)
@@ -1891,186 +2039,4 @@ buildSwatWindow = function()
 			v = math.clamp(math.floor(v + 0.5), minVal, maxVal)
 			value = v
 			lbl.Text = labelText .. ": " .. tostring(v)
-			local ratio = (v - minVal) / math.max(1, (maxVal - minVal))
-			fill.Size = UDim2.new(ratio, 0, 1, 0)
-			knob.Position = UDim2.new(ratio, 0, 0.5, 0)
-			if fire and onChange then
-				pcall(onChange, v)
-			end
-		end
-		setValue(initialValue, false)
-
-		local dragging = false
-		local function setFromX(x)
-			local absX = track.AbsolutePosition.X
-			local w = track.AbsoluteSize.X
-			if w <= 0 then return end
-			local r = math.clamp((x - absX) / w, 0, 1)
-			setValue(minVal + r * (maxVal - minVal), true)
-		end
-
-		hit.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-				dragging = true
-				setFromX(input.Position.X)
-			end
-		end)
-		UserInputService.InputChanged:Connect(function(input)
-			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-				setFromX(input.Position.X)
-			end
-		end)
-		UserInputService.InputEnded:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-				dragging = false
-			end
-		end)
-
-		minus.MouseButton1Click:Connect(function() setValue(value - 5, true) end)
-		plus.MouseButton1Click:Connect(function() setValue(value + 5, true) end)
-
-		return row
-	end
-
-	-- FARM page
-	local farmPage = makePage(1)
-	local farmGrid = Instance.new("UIGridLayout")
-	farmGrid.CellSize = UDim2.new(0.49, 0, 0, 62)
-	farmGrid.CellPadding = UDim2.new(0.02, 0, 0, 8)
-	farmGrid.SortOrder = Enum.SortOrder.LayoutOrder
-	farmGrid.Parent = farmPage
-
-	makeToggle(farmPage, 1, "Auto Stolen Cash", SWAT.autoCash, function(on)
-		SWAT.autoCash = on
-		if on then ensureSwatLoop() end
-	end)
-	makeToggle(farmPage, 2, "Auto Laptop", SWAT.autoLaptop, function(on)
-		SWAT.autoLaptop = on
-		if on then ensureSwatLoop() end
-	end)
-	makeToggle(farmPage, 3, "Auto Cuff NPC", SWAT.autoCuff, function(on)
-		SWAT.autoCuff = on
-		if on then ensureSwatLoop() end
-	end)
-	makeToggle(farmPage, 4, "Instant Interact", SWAT.instantInteract, function(on)
-		SWAT.instantInteract = on
-		if on then ensureSwatLoop() end
-	end)
-
-	-- MOVE page
-	local movePage = makePage(2)
-	local moveLayout = Instance.new("UIListLayout")
-	moveLayout.FillDirection = Enum.FillDirection.Vertical
-	moveLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	moveLayout.Padding = UDim.new(0, 6)
-	moveLayout.Parent = movePage
-
-	makeToggle(movePage, 1, "Walkspeed Boost", SWAT.walkSpeedBoost, function(on)
-		SWAT.walkSpeedBoost = on
-		applyWalkSpeed()
-	end, true)
-	makeSlider(movePage, 2, "Walkspeed", 16, 200, SWAT.walkSpeedValue, function(v)
-		SWAT.walkSpeedValue = v
-		applyWalkSpeed()
-	end)
-	makeToggle(movePage, 3, "Noclip", SWAT.noclip, function(on)
-		SWAT.noclip = on
-		applyNoclip()
-	end, true)
-
-	-- AIM page
-	local aimPage = makePage(3)
-	local aimLayout = Instance.new("UIListLayout")
-	aimLayout.FillDirection = Enum.FillDirection.Vertical
-	aimLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	aimLayout.Padding = UDim.new(0, 6)
-	aimLayout.Parent = aimPage
-
-	makeToggle(aimPage, 1, "Aimbot (Head Lock)", SWAT.aimbot, function(on)
-		SWAT.aimbot = on
-	end, true)
-	makeSlider(aimPage, 2, "Aim Range", 50, 800, SWAT.aimRange, function(v)
-		SWAT.aimRange = v
-	end)
-
-	local aimNote = Instance.new("TextLabel")
-	aimNote.LayoutOrder = 3
-	aimNote.Size = UDim2.new(1, 0, 0, 14)
-	aimNote.BackgroundTransparency = 1
-	aimNote.Text = "Fires only while shooting. Skips targets behind walls."
-	aimNote.Font = Enum.Font.Gotham
-	aimNote.TextSize = 10
-	aimNote.TextColor3 = PALETTE.textMuted
-	aimNote.TextXAlignment = Enum.TextXAlignment.Left
-	aimNote.Parent = aimPage
-
-	selectTab(1)
-end
-
--- ===== key logic =====
-local isValidating = false
-
-local function reasonToMessage(reason)
-	local messages = {
-		no_http_capability = "HTTP requests unavailable in this executor.",
-		http_failure = "Could not reach remote server. Try again.",
-		malformed_json = "Remote configuration is malformed.",
-		invalid_structure = "Remote configuration structure invalid.",
-		no_config = "Remote configuration unavailable.",
-		empty_key = "Enter a key first.",
-		disabled = "This key has been disabled.",
-		expired = "This key has expired.",
-		bad_expiry_format = "Key expiry data invalid.",
-		not_found = "Invalid key.",
-		ok = "Key accepted.",
-	}
-	return messages[reason] or "Unknown error."
-end
-
-local function handleCheckKey()
-	if isValidating then return end
-	isValidating = true
-	checkKeyBtn.Text = "CHECKING..."
-	setStatus("Validating against remote server...", PALETTE.textSecondary)
-	local config, fetchErr = RemoteConfig.fetch()
-	if not config then
-		checkKeyBtn.Text = "CHECK KEY"
-		setStatus(reasonToMessage(fetchErr), PALETTE.danger)
-		isValidating = false
-		return
-	end
-	local valid, reason, matchedEntry, expiresUnix = RemoteConfig.validateKey(config, keyBox.Text)
-	checkKeyBtn.Text = "CHECK KEY"
-	if valid then
-		hasKicked = false
-		activeExpiryUnix = expiresUnix
-		if expiresUnix == -1 then
-			setStatus("Key accepted - no expiration.", PALETTE.success)
-		else
-			local secondsLeft = expiresUnix - os.time()
-			setStatus("Key accepted - expires in " .. formatClock(secondsLeft), PALETTE.success)
-		end
-		task.wait(2)
-		if KeyFloating then KeyFloating:Destroy() end
-		KeyWindow:Destroy()
-		buildChooserWindow()
-	else
-		setStatus(reasonToMessage(reason), PALETTE.danger)
-	end
-	isValidating = false
-end
-
-local function handleGetKey()
-	local copied = setClipboardSafe(CONFIG.DISCORD_INVITE)
-	if copied then
-		setStatus("Discord link copied to clipboard.", PALETTE.success)
-	else
-		setStatus("Clipboard unavailable. Link: " .. CONFIG.DISCORD_INVITE, Color3.fromRGB(220, 170, 90))
-	end
-end
-
-checkKeyBtn.MouseButton1Click:Connect(handleCheckKey)
-getKeyBtn.MouseButton1Click:Connect(handleGetKey)
-setStatus("Enter your key to continue.", PALETTE.textSecondary)
-
-print("[LuckyStore] UI ready")
+			local
