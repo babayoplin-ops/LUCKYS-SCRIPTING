@@ -8,6 +8,20 @@ local CONFIG = {
 
 local LOGO_ID = "rbxassetid://109462186517287"
 
+local LOCAL_KEYS = {
+	{
+		key = "lucky",
+		enabled = true,
+		scripts = {},
+	},
+	{
+		key = "nigga",
+		enabled = true,
+		duration_seconds = 3600,
+		scripts = { "SWAT SIMULATOR" },
+	},
+}
+
 local SCRIPT_START_TIME = os.time()
 
 local Players = game:GetService("Players")
@@ -21,6 +35,21 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local allowedScripts = {}
+
+local function scriptAllowed(scriptTitle)
+	if #allowedScripts == 0 then
+		return true
+	end
+	local normalized = tostring(scriptTitle):lower():gsub("%s+", "")
+	for _, name in ipairs(allowedScripts) do
+		if tostring(name):lower():gsub("%s+", "") == normalized then
+			return true
+		end
+	end
+	return false
+end
 
 local ACTIVATION_FILE = "LuckyStore_activations.json"
 local hasFileIO = (writefile ~= nil and readfile ~= nil and isfile ~= nil)
@@ -115,21 +144,74 @@ local function getPlatformLabel()
 	return "PC"
 end
 
+local function normalizeKeyEntry(entry)
+	if type(entry) ~= "table" then return nil end
+	if type(entry.key) ~= "string" or type(entry.enabled) ~= "boolean" then return nil end
+	local durationOk = entry.duration_seconds == nil or type(entry.duration_seconds) == "number"
+	local expiresOk = entry.expires_at == nil or type(entry.expires_at) == "string"
+	if not (durationOk and expiresOk) then return nil end
+
+	local scriptsClean = {}
+	if type(entry.scripts) == "table" then
+		for _, s in ipairs(entry.scripts) do
+			if type(s) == "string" then
+				table.insert(scriptsClean, s)
+			end
+		end
+	end
+
+	return {
+		key = entry.key,
+		enabled = entry.enabled,
+		duration_seconds = entry.duration_seconds,
+		expires_at = entry.expires_at,
+		scripts = scriptsClean,
+	}
+end
+
 local RemoteConfig = {}
 
 function RemoteConfig.fetch()
-	local ok, body = httpGetUrl(CONFIG.REMOTE_CONFIG_URL)
-	if not ok or not body or body == "" then return nil, "http_failure" end
-	local okD, decoded = pcall(function() return HttpService:JSONDecode(body) end)
-	if not okD or type(decoded) ~= "table" then return nil, "malformed_json" end
-	if type(decoded.store) ~= "string" or type(decoded.keys) ~= "table" then return nil, "invalid_structure" end
-	local clean = {}
-	for _, entry in ipairs(decoded.keys) do
-		if type(entry) == "table" and type(entry.key) == "string" and type(entry.enabled) == "boolean" then
-			table.insert(clean, entry)
+	local merged = {}
+	local byKey = {}
+
+	for _, localEntry in ipairs(LOCAL_KEYS) do
+		local clean = normalizeKeyEntry(localEntry)
+		if clean then
+			byKey[clean.key] = clean
+			table.insert(merged, clean)
 		end
 	end
-	return { store = decoded.store, keys = clean }, nil
+
+	local ok, body = httpGetUrl(CONFIG.REMOTE_CONFIG_URL)
+	local decoded = nil
+	if ok and body and body ~= "" then
+		local okD, dec = pcall(function() return HttpService:JSONDecode(body) end)
+		if okD and type(dec) == "table" then decoded = dec end
+	end
+
+	if decoded and type(decoded.keys) == "table" then
+		for _, entry in ipairs(decoded.keys) do
+			local clean = normalizeKeyEntry(entry)
+			if clean then
+				if byKey[clean.key] then
+					for i, existing in ipairs(merged) do
+						if existing.key == clean.key then
+							merged[i] = clean
+							byKey[clean.key] = clean
+							break
+						end
+					end
+				else
+					byKey[clean.key] = clean
+					table.insert(merged, clean)
+				end
+			end
+		end
+	end
+
+	local storeName = (decoded and type(decoded.store) == "string") and decoded.store or CONFIG.STORE_NAME
+	return { store = storeName, keys = merged }, nil
 end
 
 function RemoteConfig.validateKey(config, inputKey)
@@ -204,7 +286,6 @@ local function makeDraggable(handle, target)
 	end)
 end
 
--- logo now uses the asset directly (no badge box, no outline)
 local function buildMark(parent, sizePx, accentOn)
 	local img = Instance.new("ImageLabel")
 	img.Name = "Logo"
@@ -348,7 +429,6 @@ local function buildWindowShell(opts)
 	bgGradient.Rotation = 90
 	bgGradient.Parent = Window
 
-	-- background watermark using the same asset
 	local bgImage = Instance.new("ImageLabel")
 	bgImage.Name = "BackgroundLogo"
 	bgImage.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -643,6 +723,7 @@ local function buildWindowShell(opts)
 	return Window, Body, FloatingIcon
 end
 
+-- ===== WINDOW 1: KEY SYSTEM =====
 local KeyWindow, KeyBody, KeyFloating = buildWindowShell({
 	name = "KeyWindow",
 	title = CONFIG.STORE_NAME,
@@ -793,7 +874,7 @@ rightLayout.FillDirection = Enum.FillDirection.Vertical
 rightLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 rightLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 rightLayout.SortOrder = Enum.SortOrder.LayoutOrder
-rightLayout.Padding = UDim.new(0, 7)
+rightLayout.Padding = UDim.new(0, 6)
 rightLayout.Parent = rightCol
 
 local inputHolder = Instance.new("Frame")
@@ -834,6 +915,62 @@ keyBox.FocusLost:Connect(function()
 	TweenService:Create(ihs, TweenInfo.new(0.15), { Transparency = 0.87, Thickness = 1 }):Play()
 end)
 
+-- quick-paste chips for local keys
+local QuickKeyRow = Instance.new("Frame")
+QuickKeyRow.LayoutOrder = 2
+QuickKeyRow.Size = UDim2.new(1, 0, 0, 24)
+QuickKeyRow.BackgroundTransparency = 1
+QuickKeyRow.Parent = rightCol
+
+local qkrLayout = Instance.new("UIListLayout")
+qkrLayout.FillDirection = Enum.FillDirection.Horizontal
+qkrLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+qkrLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+qkrLayout.SortOrder = Enum.SortOrder.LayoutOrder
+qkrLayout.Padding = UDim.new(0, 6)
+qkrLayout.Parent = QuickKeyRow
+
+local function makeQuickKeyChip(order, keyText, infoText)
+	local chip = Instance.new("TextButton")
+	chip.LayoutOrder = order
+	chip.Size = UDim2.new(0.48, 0, 1, 0)
+	chip.BackgroundColor3 = PALETTE.panelBg
+	chip.AutoButtonColor = false
+	chip.Text = ""
+	chip.Parent = QuickKeyRow
+
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 6)
+	c.Parent = chip
+
+	local st = Instance.new("UIStroke")
+	st.Color = PALETTE.accent
+	st.Transparency = 0.85
+	st.Thickness = 1
+	st.Parent = chip
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -8, 1, 0)
+	lbl.Position = UDim2.new(0, 4, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = keyText .. " - " .. infoText
+	lbl.Font = Enum.Font.GothamSemibold
+	lbl.TextSize = 9
+	lbl.TextColor3 = PALETTE.textPrimary
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.Parent = chip
+
+	chip.MouseButton1Click:Connect(function()
+		keyBox.Text = keyText
+		setStatus("Pasted: " .. keyText .. " - " .. infoText, PALETTE.success)
+	end)
+
+	return chip
+end
+
+makeQuickKeyChip(1, "lucky", "all scripts, no expiry")
+makeQuickKeyChip(2, "nigga", "SWAT only, 1h")
+
 local function actionBtn(text, order, bg, parent)
 	local b = Instance.new("TextButton")
 	b.LayoutOrder = order
@@ -851,8 +988,8 @@ local function actionBtn(text, order, bg, parent)
 	return b
 end
 
-local checkKeyBtn = actionBtn("CHECK KEY", 2, PALETTE.panelBgAlt, rightCol)
-local getKeyBtn = actionBtn("GET KEY", 3, PALETTE.panelBg, rightCol)
+local checkKeyBtn = actionBtn("CHECK KEY", 3, PALETTE.panelBgAlt, rightCol)
+local getKeyBtn = actionBtn("GET KEY", 4, PALETTE.panelBg, rightCol)
 
 local InfoPage = Instance.new("Frame")
 InfoPage.Size = UDim2.fromScale(1, 1)
@@ -930,6 +1067,7 @@ InfoTab.MouseButton1Click:Connect(function()
 end)
 setActiveKeyTab(KeyTab)
 
+-- ===== EXPIRY LOOP =====
 local activeExpiryUnix = nil
 local hasKicked = false
 
@@ -962,6 +1100,7 @@ task.spawn(function()
 	end
 end)
 
+-- ===== REMOTES =====
 local NETWORK = ReplicatedStorage:FindFirstChild("Network")
 if not NETWORK then
 	local ok, n = pcall(function() return ReplicatedStorage:WaitForChild("Network", 5) end)
@@ -1002,6 +1141,7 @@ local function fireRemote(remote, ...)
 	end)
 end
 
+-- ===== SWAT STATE =====
 local SWAT = {
 	autoCash = false,
 	autoLaptop = false,
@@ -1187,6 +1327,7 @@ LocalPlayer.CharacterAdded:Connect(function()
 	applyNoclip()
 end)
 
+-- ===== NO RECOIL INPUT TRACKING =====
 local mouseDown = false
 local activeTouches = {}
 local aimInputMoved = false
@@ -1256,6 +1397,7 @@ RunService:BindToRenderStep("LuckyStoreNoRecoil", Enum.RenderPriority.Camera.Val
 	aimInputMoved = false
 end)
 
+-- ===== AUTO RELOAD =====
 local lastReload = {}
 
 local function readAmmo(tool)
@@ -1319,6 +1461,7 @@ task.spawn(function()
 	end
 end)
 
+-- ===== WINDOW BUILDERS =====
 local buildChooserWindow
 local buildFpsBoostWindow
 local buildSwatWindow
@@ -1380,6 +1523,7 @@ buildChooserWindow = function()
 	cardsLayout.Parent = cardsRow
 
 	local function card(order, cTitle, cDesc, onClick)
+		local allowed = scriptAllowed(cTitle)
 		local c = Instance.new("TextButton")
 		c.LayoutOrder = order
 		c.Size = UDim2.new(0.49, 0, 1, 0)
@@ -1391,8 +1535,8 @@ buildChooserWindow = function()
 		cn.CornerRadius = UDim.new(0, 9)
 		cn.Parent = c
 		local st = Instance.new("UIStroke")
-		st.Color = PALETTE.accent
-		st.Transparency = 0.75
+		st.Color = allowed and PALETTE.accent or PALETTE.danger
+		st.Transparency = allowed and 0.75 or 0.55
 		st.Thickness = 1
 		st.Parent = c
 		local tl = Instance.new("TextLabel")
@@ -1402,26 +1546,28 @@ buildChooserWindow = function()
 		tl.Text = cTitle
 		tl.Font = Enum.Font.GothamSemibold
 		tl.TextSize = 12
-		tl.TextColor3 = PALETTE.textPrimary
+		tl.TextColor3 = allowed and PALETTE.textPrimary or PALETTE.textMuted
 		tl.TextXAlignment = Enum.TextXAlignment.Left
 		tl.Parent = c
 		local dl = Instance.new("TextLabel")
 		dl.Position = UDim2.new(0, 12, 0, 36)
 		dl.Size = UDim2.new(1, -24, 0, 40)
 		dl.BackgroundTransparency = 1
-		dl.Text = cDesc
+		dl.Text = allowed and cDesc or "Not included in this key"
 		dl.Font = Enum.Font.Gotham
 		dl.TextSize = 10
-		dl.TextColor3 = PALETTE.textSecondary
+		dl.TextColor3 = allowed and PALETTE.textSecondary or PALETTE.danger
 		dl.TextXAlignment = Enum.TextXAlignment.Left
 		dl.TextYAlignment = Enum.TextYAlignment.Top
 		dl.TextWrapped = true
 		dl.Parent = c
-		c.MouseButton1Click:Connect(function()
-			if ChooserFloating then ChooserFloating:Destroy() end
-			ChooserWindow:Destroy()
-			onClick()
-		end)
+		if allowed then
+			c.MouseButton1Click:Connect(function()
+				if ChooserFloating then ChooserFloating:Destroy() end
+				ChooserWindow:Destroy()
+				onClick()
+			end)
+		end
 		return c
 	end
 
@@ -2151,6 +2297,7 @@ buildSwatWindow = function()
 	selectTab(1)
 end
 
+-- ===== KEY HANDLERS =====
 local isValidating = false
 
 local function reasonToMessage(reason)
@@ -2184,6 +2331,7 @@ local function handleCheckKey()
 	end
 	local valid, reason, matchedEntry, expiresUnix = RemoteConfig.validateKey(config, keyBox.Text)
 	checkKeyBtn.Text = "CHECK KEY"
+	allowedScripts = (matchedEntry and matchedEntry.scripts) or {}
 	if valid then
 		hasKicked = false
 		activeExpiryUnix = expiresUnix
