@@ -2926,6 +2926,253 @@ selectTab(1)
 
 end
 
+-- ===== BLOX FRUITS WINDOW =====
+buildBloxFruitsWindow = function()
+	if not isBloxFruits then
+		warn("[LuckyStore] Blox Fruits UI can only open inside Blox Fruits.")
+		return
+	end
+	if bfWindowOpen then return end
+	bfWindowOpen = true
+	local BFWindow, BFBody = buildWindowShell({
+		name = "BloxFruitsWindow",
+		title = CONFIG.STORE_NAME,
+		width = 440,
+		height = 390,
+		accentTitle = false,
+		onCloseConfirmed = function()
+			bfWindowOpen = false
+			BFPlayer.fly = false
+			BFPlayer.noclip = false
+			bfStopFly()
+			bfRestoreCol(LocalPlayer.Character)
+		end,
+	})
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 8)
+	pad.PaddingBottom = UDim.new(0, 10)
+	pad.PaddingLeft = UDim.new(0, 12)
+	pad.PaddingRight = UDim.new(0, 12)
+	pad.Parent = BFBody
+
+	local rootLayout = Instance.new("UIListLayout")
+	rootLayout.FillDirection = Enum.FillDirection.Vertical
+	rootLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	rootLayout.Padding = UDim.new(0, 7)
+	rootLayout.Parent = BFBody
+
+	local tabBar = Instance.new("Frame")
+	tabBar.LayoutOrder = 1
+	tabBar.Size = UDim2.new(1, 0, 0, 32)
+	tabBar.BackgroundTransparency = 1
+	tabBar.Parent = BFBody
+	local tabLayout = Instance.new("UIListLayout")
+	tabLayout.FillDirection = Enum.FillDirection.Horizontal
+	tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	tabLayout.Padding = UDim.new(0, 4)
+	tabLayout.Parent = tabBar
+
+	local pagesHolder = Instance.new("Frame")
+	pagesHolder.LayoutOrder = 2
+	pagesHolder.Size = UDim2.new(1, 0, 1, -40)
+	pagesHolder.BackgroundTransparency = 1
+	pagesHolder.Parent = BFBody
+
+	local pageNames = {"FARM", "BOSS", "SEA", "PLAYER", "MISC"}
+	local pages, tabs = {}, {}
+	local function makePage(index)
+		local scroll = Instance.new("ScrollingFrame")
+		scroll.Name = pageNames[index] .. "Page"
+		scroll.Size = UDim2.fromScale(1, 1)
+		scroll.BackgroundTransparency = 1
+		scroll.BorderSizePixel = 0
+		scroll.ScrollBarThickness = 3
+		scroll.ScrollBarImageColor3 = PALETTE.textMuted
+		scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+		scroll.Visible = false
+		scroll.Parent = pagesHolder
+		local p = Instance.new("UIPadding")
+		p.PaddingRight = UDim.new(0, 4)
+		p.Parent = scroll
+		local list = Instance.new("UIListLayout")
+		list.FillDirection = Enum.FillDirection.Vertical
+		list.SortOrder = Enum.SortOrder.LayoutOrder
+		list.Padding = UDim.new(0, 6)
+		list.Parent = scroll
+		list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+			scroll.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 8)
+		end)
+		pages[index] = scroll
+		return scroll
+	end
+	for i, name in ipairs(pageNames) do
+		local b = Instance.new("TextButton")
+		b.Name = "Tab_" .. name
+		b.LayoutOrder = i
+		b.Size = UDim2.new(0, 76, 1, 0)
+		b.BackgroundColor3 = PALETTE.panelBg
+		b.BackgroundTransparency = 0.15
+		b.AutoButtonColor = false
+		b.Text = name
+		b.Font = Enum.Font.GothamSemibold
+		b.TextSize = 9
+		b.TextColor3 = PALETTE.textMuted
+		b.Parent = tabBar
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, 6)
+		c.Parent = b
+		tabs[i] = b
+		makePage(i)
+	end
+	local function selectPage(index)
+		for i, p in ipairs(pages) do
+			p.Visible = (i == index)
+			tabs[i].TextColor3 = (i == index) and PALETTE.textPrimary or PALETTE.textMuted
+			tabs[i].BackgroundColor3 = (i == index) and PALETTE.panelBgAlt or PALETTE.panelBg
+		end
+	end
+	for i, b in ipairs(tabs) do
+		local idx = i
+		b.MouseButton1Click:Connect(function() selectPage(idx) end)
+	end
+
+	local function addToggle(pageIndex, order, label, getter, setter)
+		local row = Instance.new("Frame")
+		row.LayoutOrder = order
+		row.Size = UDim2.new(1, -4, 0, 34)
+		row.BackgroundColor3 = PALETTE.panelBg
+		row.BorderSizePixel = 0
+		row.Parent = pages[pageIndex]
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 7)
+		corner.Parent = row
+		local lbl = Instance.new("TextLabel")
+		lbl.Position = UDim2.new(0, 10, 0, 0)
+		lbl.Size = UDim2.new(1, -64, 1, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = label
+		lbl.Font = Enum.Font.GothamSemibold
+		lbl.TextSize = 10
+		lbl.TextColor3 = PALETTE.textSecondary
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
+		lbl.Parent = row
+		local btn = Instance.new("TextButton")
+		btn.AnchorPoint = Vector2.new(1, 0.5)
+		btn.Position = UDim2.new(1, -8, 0.5, 0)
+		btn.Size = UDim2.new(0, 42, 0, 22)
+		btn.AutoButtonColor = false
+		btn.Text = ""
+		btn.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
+		btn.Parent = row
+		local bc = Instance.new("UICorner")
+		bc.CornerRadius = UDim.new(1, 0)
+		bc.Parent = btn
+		local knob = Instance.new("Frame")
+		knob.AnchorPoint = Vector2.new(0, 0.5)
+		knob.Position = UDim2.new(0, 3, 0.5, 0)
+		knob.Size = UDim2.new(0, 16, 0, 16)
+		knob.BackgroundColor3 = PALETTE.textPrimary
+		knob.BorderSizePixel = 0
+		knob.Parent = btn
+		local kc = Instance.new("UICorner")
+		kc.CornerRadius = UDim.new(1, 0)
+		kc.Parent = knob
+		local function render()
+			local on = getter()
+			btn.BackgroundColor3 = on and PALETTE.accent or Color3.fromRGB(45, 45, 51)
+			knob.Position = on and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+			lbl.TextColor3 = on and PALETTE.textPrimary or PALETTE.textSecondary
+		end
+		render()
+		btn.MouseButton1Click:Connect(function()
+			setter(not getter())
+			render()
+		end)
+	end
+
+	local function addCycle(pageIndex, order, label, getter, setter, choices)
+		local b = Instance.new("TextButton")
+		b.LayoutOrder = order
+		b.Size = UDim2.new(1, -4, 0, 36)
+		b.BackgroundColor3 = PALETTE.panelBgAlt
+		b.AutoButtonColor = false
+		b.Text = ""
+		b.Parent = pages[pageIndex]
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, 7)
+		c.Parent = b
+		local l = Instance.new("TextLabel")
+		l.Position = UDim2.new(0, 10, 0, 0)
+		l.Size = UDim2.new(0.48, 0, 1, 0)
+		l.BackgroundTransparency = 1
+		l.Text = label
+		l.Font = Enum.Font.GothamSemibold
+		l.TextSize = 10
+		l.TextColor3 = PALETTE.textSecondary
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.Parent = b
+		local v = Instance.new("TextLabel")
+		v.AnchorPoint = Vector2.new(1, 0)
+		v.Position = UDim2.new(1, -10, 0, 0)
+		v.Size = UDim2.new(0.48, 0, 1, 0)
+		v.BackgroundTransparency = 1
+		v.Font = Enum.Font.Gotham
+		v.TextSize = 9
+		v.TextColor3 = PALETTE.textPrimary
+		v.TextXAlignment = Enum.TextXAlignment.Right
+		v.Parent = b
+		local function render() v.Text = tostring(getter()) .. "  ›" end
+		render()
+		b.MouseButton1Click:Connect(function()
+			local current = getter()
+			local idx = table.find(choices, current) or 0
+			setter(choices[(idx % #choices) + 1])
+			render()
+		end)
+	end
+
+	local farm = {
+		{"Auto Level", "AutoLevel"}, {"Auto Nearest", "AutoNearest"}, {"Auto Island", "AutoIsland"},
+		{"Auto Chest", "AutoChest"}, {"Auto Material", "AutoMaterial"}, {"Auto Mastery Fruit", "AutoMasteryFruit"},
+		{"Auto Mastery Gun", "AutoMasteryGun"}, {"Auto Mastery Sword", "AutoMasterySword"},
+	}
+	for i, item in ipairs(farm) do local key = item[2]; addToggle(1, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end) end
+	addCycle(1, 20, "Target Mob", function() return BF.State.SelectedMob end, function(v) BF.State.SelectedMob = v end, BF_MOB_LIST)
+	addCycle(1, 21, "Target Island", function() return BF.State.SelectedIsland end, function(v) BF.State.SelectedIsland = v end, BF_ISLAND_LIST)
+
+	local bosses = {{"Auto Boss", "AutoBoss"}, {"Auto All Bosses", "AutoAllBoss"}, {"Auto Elite Hunter", "AutoElite"}, {"Auto Bone Farm", "AutoBone"}, {"Auto Cake Farm", "AutoCake"}, {"Auto Dough King", "AutoDoughKing"}}
+	for i, item in ipairs(bosses) do local key = item[2]; addToggle(2, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end) end
+	addCycle(2, 20, "Selected Boss", function() return BF.State.SelectedBoss end, function(v) BF.State.SelectedBoss = v end, BF.BossList)
+
+	local sea = {{"Auto Mink", "AutoMink"}, {"Auto Human", "AutoHuman"}, {"Auto Skypiea", "AutoSkypiea"}, {"Auto Fishman", "AutoFishman"}, {"Race V4 Training", "AutoRaceV4Train"}, {"Race V4 Trials", "AutoRaceV4Trials"}, {"Pull Lever", "AutoPullLever"}, {"Find Mirage", "AutoFindMirage"}, {"Auto Mirage", "AutoMirage"}, {"Find Prehistoric", "AutoFindPrehistoric"}, {"Auto Prehistoric", "AutoPrehistoric"}, {"Auto Shark", "AutoShark"}, {"Auto Terror Shark", "AutoTerrorShark"}, {"Auto Piranha", "AutoPiranha"}, {"Auto Fish Crew", "AutoFishCrew"}, {"Auto Haunted Crew", "AutoHauntedCrew"}, {"Auto Sea Beast", "AutoSeaBeast"}, {"Auto Leviathan", "AutoLeviathan"}, {"Auto Fish Boat", "AutoFishBoat"}, {"Auto Sail Boat", "AutoSailBoat"}, {"Auto Fishing", "AutoFish"}}
+	for i, item in ipairs(sea) do local key = item[2]; addToggle(3, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end) end
+
+	local player = {{"Player Hunter", "AutoPlayerHunter"}, {"Receive Player Quest", "AutoReceivePlayerQuest"}, {"Auto PvP", "AutoPvP"}, {"Fast Attack", "fastAttack"}, {"Aim Assist", "aim"}, {"Player ESP", "playerESP"}, {"Chest ESP", "chestESP"}, {"Fruit ESP", "fruitESP"}, {"Fly", "fly"}, {"Infinite Jump", "inf"}, {"Noclip", "noclip"}}
+	for i, item in ipairs(player) do
+		local key = item[2]
+		if key == "fastAttack" then addToggle(4, i, item[1], function() return BFCombat.fastAttack end, function(v) BFCombat.fastAttack = v end)
+		elseif key == "aim" then addToggle(4, i, item[1], function() return aimState.enabled end, function(v) aimState.enabled = v end)
+		elseif key == "playerESP" then addToggle(4, i, item[1], function() return BF_PlayerEsp end, function(v) BF_PlayerEsp = v end)
+		elseif key == "chestESP" then addToggle(4, i, item[1], function() return BF_ChestESP end, function(v) BF_ChestESP = v end)
+		elseif key == "fruitESP" then addToggle(4, i, item[1], function() return BF_FruitESP end, function(v) BF_FruitESP = v end)
+		elseif key == "fly" then addToggle(4, i, item[1], function() return BFPlayer.fly end, function(v) BFPlayer.fly = v; if v then bfStartFly() else bfStopFly() end end)
+		elseif key == "inf" then addToggle(4, i, item[1], function() return BFPlayer.inf end, function(v) BFPlayer.inf = v end)
+		elseif key == "noclip" then addToggle(4, i, item[1], function() return BFPlayer.noclip end, function(v) BFPlayer.noclip = v; if not v then bfRestoreCol(LocalPlayer.Character) end end)
+		else addToggle(4, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end) end
+	end
+
+	local misc = {{"Auto Buso Haki", "AutoBusoHaki"}, {"Anti AFK", "AutoAntiAFK"}, {"Auto Rejoin", "AutoRejoin"}, {"Auto Stat: Melee", "AutoStatsMelee"}, {"Auto Stat: Sword", "AutoStatsSword"}, {"Auto Stat: Gun", "AutoStatsGun"}, {"Auto Stat: Fruit", "AutoStatsFruit"}, {"Auto Stat: Defense", "AutoStatsDefense"}}
+	for i, item in ipairs(misc) do local key = item[2]; addToggle(5, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end) end
+	addCycle(5, 20, "Stats per tick", function() return tostring(BF.State.StatsValue) end, function(v) BF.State.StatsValue = tonumber(v) or BF.State.StatsValue end, {"1", "5", "10", "25", "50", "100"})
+	addCycle(5, 21, "Boat", function() return BF.State.SelectedBoat end, function(v) BF.State.SelectedBoat = v end, {"Guardian", "Sloop", "Brigade"})
+	addCycle(5, 22, "Sea Level", function() return BF.State.SelectedSeaLevel end, function(v) BF.State.SelectedSeaLevel = v end, {"Lv 1", "Lv 2", "Lv 3", "Lv 4", "Lv 5", "Lv 6"})
+	addCycle(5, 23, "Fishing Rod", function() return BF.State.SelectedRod end, function(v) BF.State.SelectedRod = v end, {"Fishing Rod", "Fishman Rod", "Shark Rod"})
+
+	selectPage(1)
+end
+
 -- ===== KEY HANDLERS =====
 local isValidating = false
 
