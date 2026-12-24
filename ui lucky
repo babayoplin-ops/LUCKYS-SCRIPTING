@@ -2247,8 +2247,8 @@ if enable then
 saveAndSet(Lighting, "GlobalShadows", false)
 saveAndSet(Lighting, "FogEnd", 100000)
 if Workspace:FindFirstChild("Terrain") then saveAndSet(Workspace.Terrain, "Decoration", false) end
-for , instance in ipairs(Workspace:GetDescendants()) do optimizeInstance(instance) end
-for , instance in ipairs(Lighting:GetDescendants()) do optimizeInstance(instance) end
+for _, instance in ipairs(Workspace:GetDescendants()) do optimizeInstance(instance) end
+for _, instance in ipairs(Lighting:GetDescendants()) do optimizeInstance(instance) end
 pcall(function()
 local settings = UserSettings():GetService("UserGameSettings")
 savedQualityBefore = settings.SavedQualityLevel
@@ -2994,4 +2994,3 @@ getKeyBtn.MouseButton1Click:Connect(handleGetKey)
 setStatus("Enter your key to continue.", PALETTE.textSecondary)
 
 print("[LuckyStore] ready")
-udah ada script bloxfruit belum didalam ini??????
