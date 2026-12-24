@@ -2163,17 +2163,350 @@ end
 end
 end)
 
+-- ===== STEAL AN EGG (SAE) CORE =====
+-- Target game is unknown ahead of time (not Blox Fruits / SWAT Simulator), so
+-- nothing here is gated on PlaceId. Availability is gated on the actual egg
+-- API modules being present under ReplicatedStorage, checked live.
+-- Confirmed live paths (read from the user-supplied reference dump, not guessed):
+--   ReplicatedStorage.Client.EggState  : ReadFieldEggs() -> {Records = {...}}
+--                                        ReadFieldEgg(uid) -> record
+--                                        CarryFieldEgg(uid) -> claims the egg
+--                                        DropFieldEgg(reason)
+--                                        CarryChanged (event)
+--   record fields                      : Uid, State ("Slot"|"Dropped"|"Carried"),
+--                                        BottomCFrame, AssetCategory, AreaId,
+--                                        NestId, CarrierUserId, AssetScale,
+--                                        Mutations, BaseMutation
+--   ReplicatedStorage.Data.Assets       : Directory[AssetCategory] -> { DisplayName, Rarity = { DisplayName } }
+--   ReplicatedStorage.Shared.Util.AssetEarnings : MutationOnlyRatePerSecond(spec) -> number (value/sec)
+-- Area filtering uses record.AreaId directly (confirmed field) rather than
+-- geometric drop-table scanning, which the reference only uses to pre-seed a
+-- name list and isn't needed here.
+
+local function eggApiReady()
+	local client = ReplicatedStorage:FindFirstChild("Client")
+	local dataFolder = ReplicatedStorage:FindFirstChild("Data")
+	return client ~= nil and client:FindFirstChild("EggState") ~= nil
+		and dataFolder ~= nil and dataFolder:FindFirstChild("Assets") ~= nil
+end
+
+local cachedEggState, cachedAssetsDir
+
+local function getEggState()
+	if cachedEggState then return cachedEggState end
+	local client = ReplicatedStorage:FindFirstChild("Client")
+	local mod = client and client:FindFirstChild("EggState")
+	if not mod then return nil end
+	local ok, es = pcall(require, mod)
+	if ok then cachedEggState = es end
+	return cachedEggState
+end
+
+local function getAssetsDir()
+	if cachedAssetsDir then return cachedAssetsDir end
+	local data = ReplicatedStorage:FindFirstChild("Data")
+	local mod = data and data:FindFirstChild("Assets")
+	if not mod then return nil end
+	local ok, a = pcall(require, mod)
+	if ok and a and type(a.Directory) == "table" then cachedAssetsDir = a.Directory end
+	return cachedAssetsDir
+end
+
+-- [confirmed | dump 2026-12-24 | reference script line ~20060] fallback rarity
+-- ladder used by the reference when its live catalog module isn't reachable.
+local SAE_RARITY_LADDER = { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic", "Cosmic", "Secret", "Eternal", "Divine" }
+local SAE_RARITY_RANK = {}
+for i, name in ipairs(SAE_RARITY_LADDER) do SAE_RARITY_RANK[name] = i end
+
+local SAE = {
+	enabled = false,
+	rarities = {},      -- selected rarity display names; empty = all
+	names = {},         -- selected egg display names; empty = all
+	areas = {},         -- selected record.AreaId values; empty = all
+	minValue = 0,       -- gated behind AssetEarnings; 0 = no filter
+	priority = "Nearest", -- "Nearest" | "Rarity" | "Value"
+	snipeDropped = true,
+	espOn = false,
+	loopTask = nil,
+	espTask = nil,
+	status = "Idle",
+	claimed = 0,
+	nameOptions = { "None" },
+	areaOptions = { "None" },
+}
+
+local saeEspParts = {}
+
+local function saeSet(list) -- array -> lookup set, for O(1) membership
+	local set = {}
+	for _, v in ipairs(list) do set[v] = true end
+	return set
+end
+
+local function listHasOrEmpty(list, value)
+	if #list == 0 then return true end
+	for _, v in ipairs(list) do
+		if v == value then return true end
+	end
+	return false
+end
+
+local function saeRecordInfo(record)
+	local assets = getAssetsDir()
+	local cfg = assets and assets[record.AssetCategory]
+	local displayName = (cfg and cfg.DisplayName) or record.AssetCategory or "Unknown"
+	local rarity = "Unknown"
+	if cfg and type(cfg.Rarity) == "table" then
+		rarity = cfg.Rarity.DisplayName or cfg.Rarity._id or cfg.Rarity.Name or "Unknown"
+	end
+	return displayName, rarity, cfg
+end
+
+-- [confirmed | dump 2026-12-24 | reference script line ~852] same spec shape
+-- the reference's Config:getAreaEggValue builds before calling AssetEarnings.
+local function saeRecordValue(record)
+	local okU, util = pcall(function() return require(ReplicatedStorage.Shared.Util.AssetEarnings) end)
+	if not okU or not util or type(util.MutationOnlyRatePerSecond) ~= "function" then return nil end
+	local okV, v = pcall(util.MutationOnlyRatePerSecond, {
+		Category = record.AssetCategory,
+		Scale = record.AssetScale or 1,
+		Mutations = record.Mutations or {},
+		BaseMutation = record.BaseMutation,
+		EyeColor = record.AssetEyeColor,
+		ColorSeed = record.AssetColorSeed,
+		ColorIndex = record.AssetColorIndex,
+		Gender = record.Gender,
+		Personality = record.Personality or "Normal",
+		HasBeenFirstPlaced = record.HasBeenFirstPlaced == true,
+	})
+	if okV then return v end
+	return nil
+end
+
+-- Parses "1.5k" / "2m" / "3b" style input the same way the reference's
+-- Config:applyStealValueInput does. [confirmed | dump 2026-12-24 | line ~830]
+local function saeParseValueInput(text)
+	local normalized = string.lower(tostring(text or "")):gsub("[%s,]", "")
+	if normalized == "" then return 0 end
+	local amountText, suffix = string.match(normalized, "^([%d]+%.?[%d]*)([kmb]?)$")
+	local amount = tonumber(amountText)
+	if not amount then return nil end
+	local multiplier = 1
+	if suffix == "k" then multiplier = 1e3
+	elseif suffix == "m" then multiplier = 1e6
+	elseif suffix == "b" then multiplier = 1e9 end
+	return amount * multiplier
+end
+
+local function saeFormatValue(n)
+	n = tonumber(n) or 0
+	if n >= 1e9 then return string.format("%.2fb", n / 1e9) end
+	if n >= 1e6 then return string.format("%.2fm", n / 1e6) end
+	if n >= 1e3 then return string.format("%.2fk", n / 1e3) end
+	return tostring(math.floor(n))
+end
+
+local function saeMatchesFilters(record, displayName, rarity, value)
+	if not listHasOrEmpty(SAE.rarities, rarity) then return false end
+	if not listHasOrEmpty(SAE.names, displayName) then return false end
+	if not listHasOrEmpty(SAE.areas, record.AreaId) then return false end
+	if SAE.minValue > 0 then
+		if value == nil then return false end -- can't confirm it clears the bar, so don't steal it
+		if value < SAE.minValue then return false end
+	end
+	return true
+end
+
+local function saeRoot()
+	local c = LocalPlayer.Character
+	return c and (c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("Torso"))
+end
+
+local function saeTP(cframe)
+	local r = saeRoot()
+	if not r or not cframe then return end
+	pcall(function()
+		r.AssemblyLinearVelocity = Vector3.zero
+		r.AssemblyAngularVelocity = Vector3.zero
+		r.CFrame = cframe
+	end)
+end
+
+local function saePickTarget(records)
+	local root = saeRoot()
+	local best, bestScore, bestName, bestRarity
+	for _, record in ipairs(records) do
+		local isSlot = record.State == "Slot"
+		local isDropped = record.State == "Dropped"
+		if (isSlot or (isDropped and SAE.snipeDropped)) and record.BottomCFrame then
+			local displayName, rarity = saeRecordInfo(record)
+			local value = (SAE.minValue > 0 or SAE.priority == "Value") and saeRecordValue(record) or nil
+			if saeMatchesFilters(record, displayName, rarity, value) then
+				local score
+				if SAE.priority == "Rarity" then
+					score = -(SAE_RARITY_RANK[rarity] or 0)
+				elseif SAE.priority == "Value" then
+					score = -(value or 0)
+				else
+					score = (root and record.BottomCFrame) and (record.BottomCFrame.Position - root.Position).Magnitude or math.huge
+				end
+				if not best or score < bestScore then
+					best, bestScore, bestName, bestRarity = record, score, displayName, rarity
+				end
+			end
+		end
+	end
+	return best, bestName, bestRarity
+end
+
+local function saeClaim(record)
+	local es = getEggState()
+	if not es or type(es.CarryFieldEgg) ~= "function" then return false end
+	saeTP(record.BottomCFrame + Vector3.new(0, 4, 0))
+	task.wait(0.15)
+	local ok = pcall(es.CarryFieldEgg, record.Uid)
+	return ok == true
+end
+
+local function saeRefreshOptions(records)
+	local nameSeen, areaSeen = {}, {}
+	local names, areas = {}, {}
+	for _, record in ipairs(records) do
+		local displayName = saeRecordInfo(record)
+		if not nameSeen[displayName] then
+			nameSeen[displayName] = true
+			table.insert(names, displayName)
+		end
+		if type(record.AreaId) == "string" and not areaSeen[record.AreaId] then
+			areaSeen[record.AreaId] = true
+			table.insert(areas, record.AreaId)
+		end
+	end
+	table.sort(names)
+	table.sort(areas)
+	SAE.nameOptions = names
+	SAE.areaOptions = areas
+end
+
+local function saeTick()
+	local es = getEggState()
+	if not es or type(es.ReadFieldEggs) ~= "function" then
+		SAE.status = "Egg API not found in this game"
+		return
+	end
+	local okSnap, snapshot = pcall(es.ReadFieldEggs)
+	if not okSnap or not snapshot or type(snapshot.Records) ~= "table" then
+		SAE.status = "Snapshot read failed"
+		return
+	end
+	saeRefreshOptions(snapshot.Records)
+	local target, name, rarity = saePickTarget(snapshot.Records)
+	if not target then
+		SAE.status = "No matching egg nearby"
+		return
+	end
+	SAE.status = "Stealing " .. tostring(name) .. " (" .. tostring(rarity) .. ") @ " .. tostring(target.AreaId)
+	if saeClaim(target) then
+		SAE.claimed = SAE.claimed + 1
+		SAE.status = "Claimed " .. tostring(name) .. " - total " .. SAE.claimed
+	else
+		SAE.status = "Claim failed on " .. tostring(name) .. ", retrying"
+	end
+end
+
+local function ensureSaeLoop()
+	if SAE.loopTask or not SAE.enabled then return end
+	SAE.loopTask = task.spawn(function()
+		while SAE.enabled do
+			local ok, err = pcall(saeTick)
+			if not ok then SAE.status = "Error: " .. tostring(err) end
+			task.wait(1.0)
+		end
+		SAE.loopTask = nil
+	end)
+end
+
+local function saeClearEsp()
+	for uid, part in pairs(saeEspParts) do
+		if part and part.Parent then pcall(function() part:Destroy() end) end
+		saeEspParts[uid] = nil
+	end
+end
+
+local function saeSyncEsp()
+	if not SAE.espOn then
+		if next(saeEspParts) then saeClearEsp() end
+		return
+	end
+	local es = getEggState()
+	if not es or type(es.ReadFieldEggs) ~= "function" then return end
+	local okSnap, snapshot = pcall(es.ReadFieldEggs)
+	if not okSnap or not snapshot or type(snapshot.Records) ~= "table" then return end
+	local root = saeRoot()
+	local seenUid = {}
+	for _, record in ipairs(snapshot.Records) do
+		if (record.State == "Slot" or record.State == "Dropped") and record.BottomCFrame then
+			seenUid[record.Uid] = true
+			local displayName, rarity = saeRecordInfo(record)
+			local dist = root and math.floor((record.BottomCFrame.Position - root.Position).Magnitude) or 0
+			local part = saeEspParts[record.Uid]
+			if not part then
+				part = Instance.new("Part")
+				part.Name = "LS_SAE_Esp"
+				part.Anchored = true
+				part.CanCollide = false
+				part.CanQuery = false
+				part.Transparency = 1
+				part.Size = Vector3.new(0.2, 0.2, 0.2)
+				part.Parent = Workspace
+				local bg = Instance.new("BillboardGui", part)
+				bg.Name = "Tag"
+				bg.Size = UDim2.new(1, 200, 1, 30)
+				bg.AlwaysOnTop = true
+				local lbl = Instance.new("TextLabel", bg)
+				lbl.Name = "Label"
+				lbl.Size = UDim2.fromScale(1, 1)
+				lbl.BackgroundTransparency = 1
+				lbl.Font = Enum.Font.Code
+				lbl.TextSize = 12
+				lbl.TextStrokeTransparency = 0.4
+				lbl.TextColor3 = Color3.fromRGB(255, 215, 120)
+				saeEspParts[record.Uid] = part
+			end
+			part.CFrame = record.BottomCFrame
+			local lbl = part:FindFirstChild("Tag") and part.Tag:FindFirstChild("Label")
+			if lbl then
+				lbl.Text = displayName .. " [" .. rarity .. "] " .. dist .. "m"
+			end
+		end
+	end
+	for uid, part in pairs(saeEspParts) do
+		if not seenUid[uid] then
+			if part and part.Parent then pcall(function() part:Destroy() end) end
+			saeEspParts[uid] = nil
+		end
+	end
+end
+
+task.spawn(function()
+	while true do
+		pcall(saeSyncEsp)
+		task.wait(0.5)
+	end
+end)
+
 -- ===== WINDOW BUILDERS =====
 local buildChooserWindow
 local buildFpsBoostWindow
 local buildSwatWindow
 local buildBloxFruitsWindow
+local buildStealEggWindow
 
 buildChooserWindow = function()
 local ChooserWindow, ChooserBody, ChooserFloating = buildWindowShell({
 name = "ChooserWindow",
 title = CONFIG.STORE_NAME,
-width = 380,
+width = 460,
 height = 196,
 })
 
@@ -2205,7 +2538,7 @@ local sub = Instance.new("TextLabel")
 sub.LayoutOrder = 2  
 sub.Size = UDim2.new(1, 0, 0, 12)  
 sub.BackgroundTransparency = 1  
-sub.Text = "3 scripts available"  
+sub.Text = "4 scripts available"
 sub.Font = Enum.Font.Gotham  
 sub.TextSize = 10  
 sub.TextColor3 = PALETTE.textMuted  
@@ -2229,7 +2562,7 @@ local function card(order, cTitle, cDesc, onClick)
 	local allowed = scriptAllowed(cTitle)  
 	local c = Instance.new("TextButton")  
 	c.LayoutOrder = order  
-	c.Size = UDim2.new(0.31, 0, 1, 0)  
+	c.Size = UDim2.new(0, 100, 1, 0)
 	c.BackgroundColor3 = PALETTE.panelBg  
 	c.AutoButtonColor = false  
 	c.Text = ""  
@@ -2282,6 +2615,9 @@ card(2, "SWAT SIMULATOR", "Cash / laptop / cuff / interact / no recoil / reload"
 end)
 card(3, "BLOX FRUITS", "Blox Fruits script", function()
 	buildBloxFruitsWindow()
+end)
+card(4, "STEAL AN EGG", "Auto steal / filters / ESP for field eggs", function()
+	buildStealEggWindow()
 end)
 
 end
@@ -2716,609 +3052,4 @@ local function makeButtonRow(parent, order, labelText, subText, onClick)
 	local sub = Instance.new("TextLabel")  
 	sub.AnchorPoint = Vector2.new(1, 0.5)  
 	sub.Position = UDim2.new(1, -10, 0.5, 0)  
-	sub.Size = UDim2.new(0, 100, 1, 0)  
-	sub.BackgroundTransparency = 1  
-	sub.Text = subText or "TAP"  
-	sub.Font = Enum.Font.Gotham  
-	sub.TextSize = 9  
-	sub.TextColor3 = PALETTE.textMuted  
-	sub.TextXAlignment = Enum.TextXAlignment.Right  
-	sub.Parent = b  
-
-	b.MouseButton1Click:Connect(function()  
-		if onClick then onClick(lbl, sub) end  
-	end)  
-	return b  
-end  
-
-local function makeSlider(parent, order, labelText, minVal, maxVal, initialValue, onChange)  
-	local row = Instance.new("Frame")  
-	row.LayoutOrder = order  
-	row.Size = UDim2.new(1, 0, 0, 56)  
-	row.BackgroundColor3 = PALETTE.panelBg  
-	row.BorderSizePixel = 0  
-	row.Parent = parent  
-	local rc = Instance.new("UICorner")  
-	rc.CornerRadius = UDim.new(0, 7)  
-	rc.Parent = row  
-
-	local lbl = Instance.new("TextLabel")  
-	lbl.Position = UDim2.new(0, 10, 0, 5)  
-	lbl.Size = UDim2.new(1, -20, 0, 14)  
-	lbl.BackgroundTransparency = 1  
-	lbl.Text = labelText .. ": " .. tostring(initialValue)  
-	lbl.Font = Enum.Font.GothamSemibold  
-	lbl.TextSize = 10  
-	lbl.TextColor3 = PALETTE.textSecondary  
-	lbl.TextXAlignment = Enum.TextXAlignment.Left  
-	lbl.Parent = row  
-
-	local minus = Instance.new("TextButton")  
-	minus.Position = UDim2.new(0, 10, 0, 25)  
-	minus.Size = UDim2.new(0, 24, 0, 22)  
-	minus.BackgroundColor3 = PALETTE.panelBgAlt  
-	minus.AutoButtonColor = false  
-	minus.Text = "-"  
-	minus.Font = Enum.Font.GothamBold  
-	minus.TextSize = 14  
-	minus.TextColor3 = PALETTE.textPrimary  
-	minus.Parent = row  
-	local mc = Instance.new("UICorner")  
-	mc.CornerRadius = UDim.new(0, 5)  
-	mc.Parent = minus  
-
-	local plus = Instance.new("TextButton")  
-	plus.AnchorPoint = Vector2.new(1, 0)  
-	plus.Position = UDim2.new(1, -10, 0, 25)  
-	plus.Size = UDim2.new(0, 24, 0, 22)  
-	plus.BackgroundColor3 = PALETTE.panelBgAlt  
-	plus.AutoButtonColor = false  
-	plus.Text = "+"  
-	plus.Font = Enum.Font.GothamBold  
-	plus.TextSize = 14  
-	plus.TextColor3 = PALETTE.textPrimary  
-	plus.Parent = row  
-	local pc = Instance.new("UICorner")  
-	pc.CornerRadius = UDim.new(0, 5)  
-	pc.Parent = plus  
-
-	local track = Instance.new("Frame")  
-	track.AnchorPoint = Vector2.new(0, 0.5)  
-	track.Position = UDim2.new(0, 40, 0, 36)  
-	track.Size = UDim2.new(1, -80, 0, 10)  
-	track.BackgroundColor3 = Color3.fromRGB(45, 45, 51)  
-	track.BorderSizePixel = 0  
-	track.Parent = row  
-	local tc = Instance.new("UICorner")  
-	tc.CornerRadius = UDim.new(1, 0)  
-	tc.Parent = track  
-
-	local fill = Instance.new("Frame")  
-	fill.Size = UDim2.new(0, 0, 1, 0)  
-	fill.BackgroundColor3 = PALETTE.textSecondary  
-	fill.BorderSizePixel = 0  
-	fill.Parent = track  
-	local fc = Instance.new("UICorner")  
-	fc.CornerRadius = UDim.new(1, 0)  
-	fc.Parent = fill  
-
-	local knob = Instance.new("Frame")  
-	knob.AnchorPoint = Vector2.new(0.5, 0.5)  
-	knob.Position = UDim2.new(0, 0, 0.5, 0)  
-	knob.Size = UDim2.new(0, 18, 0, 18)  
-	knob.BackgroundColor3 = PALETTE.textPrimary  
-	knob.BorderSizePixel = 0  
-	knob.ZIndex = 3  
-	knob.Parent = track  
-	local kc = Instance.new("UICorner")  
-	kc.CornerRadius = UDim.new(1, 0)  
-	kc.Parent = knob  
-
-	local hit = Instance.new("TextButton")  
-	hit.Position = UDim2.new(0, 0, 0.5, 0)  
-	hit.AnchorPoint = Vector2.new(0, 0.5)  
-	hit.Size = UDim2.new(1, 0, 3.2, 0)  
-	hit.BackgroundTransparency = 1  
-	hit.Text = ""  
-	hit.ZIndex = 4  
-	hit.Parent = track  
-
-	local value = initialValue  
-	local function setValue(v, fire)  
-		v = math.clamp(math.floor(v + 0.5), minVal, maxVal)  
-		value = v  
-		lbl.Text = labelText .. ": " .. tostring(v)  
-		local ratio = (v - minVal) / math.max(1, (maxVal - minVal))  
-		fill.Size = UDim2.new(ratio, 0, 1, 0)  
-		knob.Position = UDim2.new(ratio, 0, 0.5, 0)  
-		if fire and onChange then pcall(onChange, v) end  
-	end  
-	setValue(initialValue, false)  
-
-	local dragging = false  
-	local function setFromX(x)  
-		local absX = track.AbsolutePosition.X  
-		local w = track.AbsoluteSize.X  
-		if w <= 0 then return end  
-		local r = math.clamp((x - absX) / w, 0, 1)  
-		setValue(minVal + r * (maxVal - minVal), true)  
-	end  
-
-	hit.InputBegan:Connect(function(input)  
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then  
-			dragging = true  
-			setFromX(input.Position.X)  
-		end  
-	end)  
-	UserInputService.InputChanged:Connect(function(input)  
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then  
-			setFromX(input.Position.X)  
-		end  
-	end)  
-	UserInputService.InputEnded:Connect(function(input)  
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then  
-			dragging = false  
-		end  
-	end)  
-
-	minus.MouseButton1Click:Connect(function() setValue(value - 5, true) end)  
-	plus.MouseButton1Click:Connect(function() setValue(value + 5, true) end)  
-
-	return row  
-end  
-
-local farmPage = makePage(1)  
-local farmGrid = Instance.new("UIGridLayout")  
-farmGrid.CellSize = UDim2.new(0.49, 0, 0, 62)  
-farmGrid.CellPadding = UDim2.new(0.02, 0, 0, 8)  
-farmGrid.SortOrder = Enum.SortOrder.LayoutOrder  
-farmGrid.Parent = farmPage  
-
-makeToggle(farmPage, 1, "Auto Stolen Cash", SWAT.autoCash, function(on)  
-	SWAT.autoCash = on  
-	if on then ensureSwatLoop() end  
-end)  
-makeToggle(farmPage, 2, "Auto Laptop", SWAT.autoLaptop, function(on)  
-	SWAT.autoLaptop = on  
-	if on then ensureSwatLoop() end  
-end)  
-makeToggle(farmPage, 3, "Auto Cuff NPC", SWAT.autoCuff, function(on)  
-	SWAT.autoCuff = on  
-	if on then ensureSwatLoop() end  
-end)  
-makeButtonRow(farmPage, 4, "INSTANT INTERACT", "TAP = ALL", function(lbl)  
-	lbl.Text = "WORKING..."  
-	doInstantInteract()  
-	task.delay(1.2, function()  
-		if lbl and lbl.Parent then lbl.Text = "INSTANT INTERACT" end  
-	end)  
-end)  
-
-local movePage = makePage(2)  
-local moveLayout = Instance.new("UIListLayout")  
-moveLayout.FillDirection = Enum.FillDirection.Vertical  
-moveLayout.SortOrder = Enum.SortOrder.LayoutOrder  
-moveLayout.Padding = UDim.new(0, 6)  
-moveLayout.Parent = movePage  
-
-makeToggle(movePage, 1, "Walkspeed Boost", SWAT.walkSpeedBoost, function(on)  
-	SWAT.walkSpeedBoost = on  
-	applyWalkSpeed()  
-end)  
-makeSlider(movePage, 2, "Walkspeed", 16, 200, SWAT.walkSpeedValue, function(v)  
-	SWAT.walkSpeedValue = v  
-	applyWalkSpeed()  
-end)  
-makeToggle(movePage, 3, "Noclip", SWAT.noclip, function(on)  
-	SWAT.noclip = on  
-	applyNoclip()  
-end)  
-
-local combatPage = makePage(3)  
-local combatLayout = Instance.new("UIListLayout")  
-combatLayout.FillDirection = Enum.FillDirection.Vertical  
-combatLayout.SortOrder = Enum.SortOrder.LayoutOrder  
-combatLayout.Padding = UDim.new(0, 6)  
-combatLayout.Parent = combatPage  
-
-makeToggle(combatPage, 1, "No Recoil", SWAT.noRecoil, function(on)  
-	SWAT.noRecoil = on  
-	if not on then lastCamCF = nil end  
-end)  
-makeToggle(combatPage, 2, "Auto Reload", SWAT.autoReload, function(on)  
-	SWAT.autoReload = on  
-end)  
-
-local combatNote = Instance.new("TextLabel")  
-combatNote.LayoutOrder = 3  
-combatNote.Size = UDim2.new(1, 0, 0, 14)  
-combatNote.BackgroundTransparency = 1  
-combatNote.Text = "No Recoil locks camera while firing. Auto Reload fires Refil at 0 ammo."  
-combatNote.Font = Enum.Font.Gotham  
-combatNote.TextSize = 10  
-combatNote.TextColor3 = PALETTE.textMuted  
-combatNote.TextXAlignment = Enum.TextXAlignment.Left  
-combatNote.TextWrapped = true  
-combatNote.Parent = combatPage  
-
-local swatTabBar = Instance.new("Frame")  
-swatTabBar.LayoutOrder = 1  
-swatTabBar.Size = UDim2.new(1, 0, 0, 30)  
-swatTabBar.BackgroundTransparency = 1  
-swatTabBar.Parent = SwatBody  
-
-local swatTabLayout = Instance.new("UIListLayout")  
-swatTabLayout.FillDirection = Enum.FillDirection.Horizontal  
-swatTabLayout.SortOrder = Enum.SortOrder.LayoutOrder  
-swatTabLayout.Padding = UDim.new(0, 4)  
-swatTabLayout.Parent = swatTabBar  
-
-local tabSpecs = {  
-	{ kind = "farm", label = "FARM" },  
-	{ kind = "move", label = "MOVE" },  
-	{ kind = "combat", label = "COMBAT" },  
-}  
-
-for i = 1, #tabSpecs do  
-	local spec = tabSpecs[i]  
-	local b = Instance.new("TextButton")  
-	b.Name = "Tab_" .. spec.label  
-	b.LayoutOrder = i  
-	b.Size = UDim2.new(0, 84, 1, 0)  
-	b.BackgroundTransparency = 1  
-	b.AutoButtonColor = false  
-	b.Text = ""  
-	b.Parent = swatTabBar  
-
-	local icon = makeTabIcon(spec.kind, 14, PALETTE.textMuted)  
-	icon.Parent = b  
-
-	local lbl = Instance.new("TextLabel")  
-	lbl.AnchorPoint = Vector2.new(0.5, 0)  
-	lbl.Position = UDim2.new(0.5, 0, 0, 18)  
-	lbl.Size = UDim2.new(1, 0, 0, 10)  
-	lbl.BackgroundTransparency = 1  
-	lbl.Text = spec.label  
-	lbl.Font = Enum.Font.GothamSemibold  
-	lbl.TextSize = 8  
-	lbl.TextColor3 = PALETTE.textMuted  
-	lbl.Parent = b  
-
-	local ul = Instance.new("Frame")  
-	ul.AnchorPoint = Vector2.new(0.5, 1)  
-	ul.Position = UDim2.new(0.5, 0, 1, -1)  
-	ul.Size = UDim2.new(0.72, 0, 0, 2)  
-	ul.BackgroundColor3 = PALETTE.textPrimary  
-	ul.BorderSizePixel = 0  
-	ul.Visible = false  
-	ul.Parent = b  
-
-	tabButtons[i] = b  
-	tabIcons[i] = icon  
-	tabLabels[i] = lbl  
-	tabUnderlines[i] = ul  
-
-	local idx = i  
-	b.MouseButton1Click:Connect(function() selectTab(idx) end)  
-end  
-
-selectTab(1)
-
-end
-
--- ===== BLOX FRUITS WINDOW =====
-buildBloxFruitsWindow = function()
-	if not isBloxFruits then
-		warn("[LuckyStore] Blox Fruits UI can only open inside Blox Fruits.")
-		return
-	end
-	if bfWindowOpen then return end
-	bfWindowOpen = true
-	local BFWindow, BFBody = buildWindowShell({
-		name = "BloxFruitsWindow",
-		title = CONFIG.STORE_NAME,
-		width = 440,
-		height = 390,
-		accentTitle = false,
-		onCloseConfirmed = function()
-			bfWindowOpen = false
-			BFPlayer.fly = false
-			BFPlayer.noclip = false
-			bfStopFly()
-			bfRestoreCol(LocalPlayer.Character)
-		end,
-	})
-
-	local pad = Instance.new("UIPadding")
-	pad.PaddingTop = UDim.new(0, 8)
-	pad.PaddingBottom = UDim.new(0, 10)
-	pad.PaddingLeft = UDim.new(0, 12)
-	pad.PaddingRight = UDim.new(0, 12)
-	pad.Parent = BFBody
-
-	local rootLayout = Instance.new("UIListLayout")
-	rootLayout.FillDirection = Enum.FillDirection.Vertical
-	rootLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	rootLayout.Padding = UDim.new(0, 7)
-	rootLayout.Parent = BFBody
-
-	local tabBar = Instance.new("Frame")
-	tabBar.LayoutOrder = 1
-	tabBar.Size = UDim2.new(1, 0, 0, 32)
-	tabBar.BackgroundTransparency = 1
-	tabBar.Parent = BFBody
-	local tabLayout = Instance.new("UIListLayout")
-	tabLayout.FillDirection = Enum.FillDirection.Horizontal
-	tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	tabLayout.Padding = UDim.new(0, 4)
-	tabLayout.Parent = tabBar
-
-	local pagesHolder = Instance.new("Frame")
-	pagesHolder.LayoutOrder = 2
-	pagesHolder.Size = UDim2.new(1, 0, 1, -40)
-	pagesHolder.BackgroundTransparency = 1
-	pagesHolder.Parent = BFBody
-
-	local pageNames = {"FARM", "BOSS", "SEA", "PLAYER", "MISC"}
-	local pages, tabs = {}, {}
-	local function makePage(index)
-		local scroll = Instance.new("ScrollingFrame")
-		scroll.Name = pageNames[index] .. "Page"
-		scroll.Size = UDim2.fromScale(1, 1)
-		scroll.BackgroundTransparency = 1
-		scroll.BorderSizePixel = 0
-		scroll.ScrollBarThickness = 3
-		scroll.ScrollBarImageColor3 = PALETTE.textMuted
-		scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-		scroll.Visible = false
-		scroll.Parent = pagesHolder
-		local p = Instance.new("UIPadding")
-		p.PaddingRight = UDim.new(0, 4)
-		p.Parent = scroll
-		local list = Instance.new("UIListLayout")
-		list.FillDirection = Enum.FillDirection.Vertical
-		list.SortOrder = Enum.SortOrder.LayoutOrder
-		list.Padding = UDim.new(0, 6)
-		list.Parent = scroll
-		list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-			scroll.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 8)
-		end)
-		pages[index] = scroll
-		return scroll
-	end
-	for i, name in ipairs(pageNames) do
-		local b = Instance.new("TextButton")
-		b.Name = "Tab_" .. name
-		b.LayoutOrder = i
-		b.Size = UDim2.new(0, 76, 1, 0)
-		b.BackgroundColor3 = PALETTE.panelBg
-		b.BackgroundTransparency = 0.15
-		b.AutoButtonColor = false
-		b.Text = name
-		b.Font = Enum.Font.GothamSemibold
-		b.TextSize = 9
-		b.TextColor3 = PALETTE.textMuted
-		b.Parent = tabBar
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 6)
-		c.Parent = b
-		tabs[i] = b
-		makePage(i)
-	end
-	local function selectPage(index)
-		for i, p in ipairs(pages) do
-			p.Visible = (i == index)
-			tabs[i].TextColor3 = (i == index) and PALETTE.textPrimary or PALETTE.textMuted
-			tabs[i].BackgroundColor3 = (i == index) and PALETTE.panelBgAlt or PALETTE.panelBg
-		end
-	end
-	for i, b in ipairs(tabs) do
-		local idx = i
-		b.MouseButton1Click:Connect(function() selectPage(idx) end)
-	end
-
-	local function addToggle(pageIndex, order, label, getter, setter)
-		local row = Instance.new("Frame")
-		row.LayoutOrder = order
-		row.Size = UDim2.new(1, -4, 0, 34)
-		row.BackgroundColor3 = PALETTE.panelBg
-		row.BorderSizePixel = 0
-		row.Parent = pages[pageIndex]
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 7)
-		corner.Parent = row
-		local lbl = Instance.new("TextLabel")
-		lbl.Position = UDim2.new(0, 10, 0, 0)
-		lbl.Size = UDim2.new(1, -64, 1, 0)
-		lbl.BackgroundTransparency = 1
-		lbl.Text = label
-		lbl.Font = Enum.Font.GothamSemibold
-		lbl.TextSize = 10
-		lbl.TextColor3 = PALETTE.textSecondary
-		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.TextTruncate = Enum.TextTruncate.AtEnd
-		lbl.Parent = row
-		local btn = Instance.new("TextButton")
-		btn.AnchorPoint = Vector2.new(1, 0.5)
-		btn.Position = UDim2.new(1, -8, 0.5, 0)
-		btn.Size = UDim2.new(0, 42, 0, 22)
-		btn.AutoButtonColor = false
-		btn.Text = ""
-		btn.BackgroundColor3 = Color3.fromRGB(45, 45, 51)
-		btn.Parent = row
-		local bc = Instance.new("UICorner")
-		bc.CornerRadius = UDim.new(1, 0)
-		bc.Parent = btn
-		local knob = Instance.new("Frame")
-		knob.AnchorPoint = Vector2.new(0, 0.5)
-		knob.Position = UDim2.new(0, 3, 0.5, 0)
-		knob.Size = UDim2.new(0, 16, 0, 16)
-		knob.BackgroundColor3 = PALETTE.textPrimary
-		knob.BorderSizePixel = 0
-		knob.Parent = btn
-		local kc = Instance.new("UICorner")
-		kc.CornerRadius = UDim.new(1, 0)
-		kc.Parent = knob
-		local function render()
-			local on = getter()
-			btn.BackgroundColor3 = on and PALETTE.accent or Color3.fromRGB(45, 45, 51)
-			knob.Position = on and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-			lbl.TextColor3 = on and PALETTE.textPrimary or PALETTE.textSecondary
-		end
-		render()
-		btn.MouseButton1Click:Connect(function()
-			setter(not getter())
-			render()
-		end)
-	end
-
-	local function addCycle(pageIndex, order, label, getter, setter, choices)
-		local b = Instance.new("TextButton")
-		b.LayoutOrder = order
-		b.Size = UDim2.new(1, -4, 0, 36)
-		b.BackgroundColor3 = PALETTE.panelBgAlt
-		b.AutoButtonColor = false
-		b.Text = ""
-		b.Parent = pages[pageIndex]
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 7)
-		c.Parent = b
-		local l = Instance.new("TextLabel")
-		l.Position = UDim2.new(0, 10, 0, 0)
-		l.Size = UDim2.new(0.48, 0, 1, 0)
-		l.BackgroundTransparency = 1
-		l.Text = label
-		l.Font = Enum.Font.GothamSemibold
-		l.TextSize = 10
-		l.TextColor3 = PALETTE.textSecondary
-		l.TextXAlignment = Enum.TextXAlignment.Left
-		l.Parent = b
-		local v = Instance.new("TextLabel")
-		v.AnchorPoint = Vector2.new(1, 0)
-		v.Position = UDim2.new(1, -10, 0, 0)
-		v.Size = UDim2.new(0.48, 0, 1, 0)
-		v.BackgroundTransparency = 1
-		v.Font = Enum.Font.Gotham
-		v.TextSize = 9
-		v.TextColor3 = PALETTE.textPrimary
-		v.TextXAlignment = Enum.TextXAlignment.Right
-		v.Parent = b
-		local function render() v.Text = tostring(getter()) .. "  ›" end
-		render()
-		b.MouseButton1Click:Connect(function()
-			local current = getter()
-			local idx = table.find(choices, current) or 0
-			setter(choices[(idx % #choices) + 1])
-			render()
-		end)
-	end
-
-	local farm = {
-		{"Auto Level", "AutoLevel"}, {"Auto Nearest", "AutoNearest"}, {"Auto Island", "AutoIsland"},
-		{"Auto Chest", "AutoChest"}, {"Auto Material", "AutoMaterial"}, {"Auto Mastery Fruit", "AutoMasteryFruit"},
-		{"Auto Mastery Gun", "AutoMasteryGun"}, {"Auto Mastery Sword", "AutoMasterySword"},
-	}
-	for i, item in ipairs(farm) do local key = item[2]; addToggle(1, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end) end
-	addCycle(1, 20, "Target Mob", function() return BF.State.SelectedMob end, function(v) BF.State.SelectedMob = v end, BF_MOB_LIST)
-	addCycle(1, 21, "Target Island", function() return BF.State.SelectedIsland end, function(v) BF.State.SelectedIsland = v end, BF_ISLAND_LIST)
-
-	local bosses = {{"Auto Boss", "AutoBoss"}, {"Auto All Bosses", "AutoAllBoss"}, {"Auto Elite Hunter", "AutoElite"}, {"Auto Bone Farm", "AutoBone"}, {"Auto Cake Farm", "AutoCake"}, {"Auto Dough King", "AutoDoughKing"}}
-	for i, item in ipairs(bosses) do local key = item[2]; addToggle(2, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end) end
-	addCycle(2, 20, "Selected Boss", function() return BF.State.SelectedBoss end, function(v) BF.State.SelectedBoss = v end, BF.BossList)
-
-	local sea = {{"Auto Mink", "AutoMink"}, {"Auto Human", "AutoHuman"}, {"Auto Skypiea", "AutoSkypiea"}, {"Auto Fishman", "AutoFishman"}, {"Race V4 Training", "AutoRaceV4Train"}, {"Race V4 Trials", "AutoRaceV4Trials"}, {"Pull Lever", "AutoPullLever"}, {"Find Mirage", "AutoFindMirage"}, {"Auto Mirage", "AutoMirage"}, {"Find Prehistoric", "AutoFindPrehistoric"}, {"Auto Prehistoric", "AutoPrehistoric"}, {"Auto Shark", "AutoShark"}, {"Auto Terror Shark", "AutoTerrorShark"}, {"Auto Piranha", "AutoPiranha"}, {"Auto Fish Crew", "AutoFishCrew"}, {"Auto Haunted Crew", "AutoHauntedCrew"}, {"Auto Sea Beast", "AutoSeaBeast"}, {"Auto Leviathan", "AutoLeviathan"}, {"Auto Fish Boat", "AutoFishBoat"}, {"Auto Sail Boat", "AutoSailBoat"}, {"Auto Fishing", "AutoFish"}}
-	for i, item in ipairs(sea) do local key = item[2]; addToggle(3, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end) end
-
-	local player = {{"Player Hunter", "AutoPlayerHunter"}, {"Receive Player Quest", "AutoReceivePlayerQuest"}, {"Auto PvP", "AutoPvP"}, {"Fast Attack", "fastAttack"}, {"Aim Assist", "aim"}, {"Aim 360", "CapriAim360"}, {"Ignore Same Team", "CapriIgnoreSameTeam"}, {"Player ESP", "playerESP"}, {"Chest ESP", "chestESP"}, {"Fruit ESP", "fruitESP"}, {"Fly", "fly"}, {"Infinite Jump", "inf"}, {"Noclip", "noclip"}}
-	for i, item in ipairs(player) do
-		local key = item[2]
-		if key == "fastAttack" then addToggle(4, i, item[1], function() return BFCombat.fastAttack end, function(v) BFCombat.fastAttack = v end)
-		elseif key == "aim" then addToggle(4, i, item[1], function() return aimState.enabled end, function(v) aimState.enabled = v end)
-		elseif key == "CapriAim360" or key == "CapriIgnoreSameTeam" then addToggle(4, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end)
-		elseif key == "playerESP" then addToggle(4, i, item[1], function() return BF_PlayerEsp end, function(v) BF_PlayerEsp = v end)
-		elseif key == "chestESP" then addToggle(4, i, item[1], function() return BF_ChestESP end, function(v) BF_ChestESP = v end)
-		elseif key == "fruitESP" then addToggle(4, i, item[1], function() return BF_FruitESP end, function(v) BF_FruitESP = v end)
-		elseif key == "fly" then addToggle(4, i, item[1], function() return BFPlayer.fly end, function(v) BFPlayer.fly = v; if v then bfStartFly() else bfStopFly() end end)
-		elseif key == "inf" then addToggle(4, i, item[1], function() return BFPlayer.inf end, function(v) BFPlayer.inf = v end)
-		elseif key == "noclip" then addToggle(4, i, item[1], function() return BFPlayer.noclip end, function(v) BFPlayer.noclip = v; if not v then bfRestoreCol(LocalPlayer.Character) end end)
-		else addToggle(4, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end) end
-	end
-
-	local misc = {{"Auto Buso Haki", "AutoBusoHaki"}, {"Auto Ken", "CapriAutoKen"}, {"Auto Race V4", "CapriAutoV4"}, {"Auto Flee", "CapriAutoFlee"}, {"Anti AFK", "AutoAntiAFK"}, {"Auto Rejoin", "AutoRejoin"}, {"Auto Stat: Melee", "AutoStatsMelee"}, {"Auto Stat: Sword", "AutoStatsSword"}, {"Auto Stat: Gun", "AutoStatsGun"}, {"Auto Stat: Fruit", "AutoStatsFruit"}, {"Auto Stat: Defense", "AutoStatsDefense"}}
-	for i, item in ipairs(misc) do local key = item[2]; addToggle(5, i, item[1], function() return BF.State[key] end, function(v) BF.State[key] = v end) end
-	addCycle(5, 20, "Stats per tick", function() return tostring(BF.State.StatsValue) end, function(v) BF.State.StatsValue = tonumber(v) or BF.State.StatsValue end, {"1", "5", "10", "25", "50", "100"})
-	addCycle(5, 21, "Boat", function() return BF.State.SelectedBoat end, function(v) BF.State.SelectedBoat = v end, {"Guardian", "Sloop", "Brigade"})
-	addCycle(5, 22, "Sea Level", function() return BF.State.SelectedSeaLevel end, function(v) BF.State.SelectedSeaLevel = v end, {"Lv 1", "Lv 2", "Lv 3", "Lv 4", "Lv 5", "Lv 6"})
-	addCycle(5, 23, "Fishing Rod", function() return BF.State.SelectedRod end, function(v) BF.State.SelectedRod = v end, {"Fishing Rod", "Fishman Rod", "Shark Rod"})
-
-	selectPage(1)
-end
-
--- ===== KEY HANDLERS =====
-local isValidating = false
-
-local function reasonToMessage(reason)
-local messages = {
-no_http_capability = "HTTP requests unavailable in this executor.",
-http_failure = "Could not reach remote server. Try again.",
-malformed_json = "Remote configuration is malformed.",
-invalid_structure = "Remote configuration structure invalid.",
-no_config = "Remote configuration unavailable.",
-empty_key = "Enter a key first.",
-disabled = "This key has been disabled.",
-expired = "This key has expired.",
-bad_expiry_format = "Key expiry data invalid.",
-not_found = "Invalid key.",
-ok = "Key accepted.",
-}
-return messages[reason] or "Unknown error."
-end
-
-local function handleCheckKey()
-if isValidating then return end
-isValidating = true
-checkKeyBtn.Text = "CHECKING..."
-setStatus("Validating against remote server...", PALETTE.textSecondary)
-local config, fetchErr = RemoteConfig.fetch()
-if not config then
-checkKeyBtn.Text = "CHECK KEY"
-setStatus(reasonToMessage(fetchErr), PALETTE.danger)
-isValidating = false
-return
-end
-local valid, reason, matchedEntry, expiresUnix = RemoteConfig.validateKey(config, keyBox.Text)
-checkKeyBtn.Text = "CHECK KEY"
-allowedScripts = (matchedEntry and matchedEntry.scripts) or {}
-if valid then
-hasKicked = false
-activeExpiryUnix = expiresUnix
-if expiresUnix == -1 then
-setStatus("Key accepted - no expiration.", PALETTE.success)
-else
-local secondsLeft = expiresUnix - os.time()
-setStatus("Key accepted - expires in " .. formatClock(secondsLeft), PALETTE.success)
-end
-task.wait(2)
-if KeyFloating then KeyFloating:Destroy() end
-KeyWindow:Destroy()
-buildChooserWindow()
-else
-setStatus(reasonToMessage(reason), PALETTE.danger)
-end
-isValidating = false
-end
-
-local function handleGetKey()
-local copied = setClipboardSafe(CONFIG.DISCORD_INVITE)
-if copied then
-setStatus("Discord link copied to clipboard.", PALETTE.success)
-else
-setStatus("Clipboard unavailable. Link: " .. CONFIG.DISCORD_INVITE, Color3.fromRGB(220, 170, 90))
-end
-end
-
-checkKeyBtn.MouseButton1Click:Connect(handleCheckKey)
-getKeyBtn.MouseButton1Click:Connect(handleGetKey)
-setStatus("Enter your key to continue.", PALETTE.textSecondary)
-
-print("[LuckyStore] ready")
+	sub.Size = UDim2.new(0, 1
